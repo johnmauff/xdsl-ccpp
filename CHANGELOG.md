@@ -17287,3 +17287,49 @@ directive in any cap; `ccpp_datatable.xml` differs only in the metadata path.
 Verification: xdsl141gpu, full nvhpc `aux_sima_gpu` vs `20261122-894897e-nvhpc`
 (zero tolerance): 35 tests, 34 pass, 1 known failure (`F2000_C7`, upstream missing
 PUMAS inputs), 0 FAIL.
+
+## `resident-physics-state`, minor items: energy members, tendencies (2026-11-25)
+
+Remaining non-dycore host/device traffic (user, 2026-11-25: remove all that is
+avoidable, however minor). No xdsl-ccpp change. The `zm_conv_convtran` upload
+(item 3) is the host-side `dpdry` unit conversion in the cap; it is fixed
+separately (`AccKernelsOp`, `gpu-conversion-residency`).
+
+CAM-SIMA:
+- Registry: `memory_space="device"` on the five `phys_state` energy members
+  (`te_ini_dyn`, `te_cur_dyn`, `tw_ini`, `tw_cur`, `teout`; group A members
+  left out before the update routines covered DDT members) and the three
+  `phys_tend` totals.
+- `generate_registry_data.py`: the per-step zeroing routine
+  (`physics_types_tstep_init`) also zeroes a device variable's device copy in
+  place: `call zero_device_array(x)` after the host assignment (kept, so
+  `physics_types_update_device` after a snapshot read pushes zeros, not NaN).
+  `zero_device_array` is a private generic interface with one specific
+  procedure per (type, kind, rank) needed (e.g.
+  `zero_device_array_real_kind_phys_2d`, assumed-shape dummy): under
+  `_OPENACC`, `if (acc_is_present(array))` an `!$acc kernels present(array)`
+  assignment; otherwise nothing. `use openacc` under `#ifdef _OPENACC` when
+  needed. First version (xdsl142gpu) zeroed `phys_tend%dTdt_total` directly in
+  a kernels region: every FPHYStest GPU case died on step 1 with
+  CUDA_ERROR_ILLEGAL_ADDRESS (the kernel dereferences `phys_tend`, which is
+  not on the device); the helper's plain dummy avoids that. Sample
+  `reg_good_complete.xml` marks `standard_var` (a scalar) device. Python unit
+  tests 196 passed.
+- `phys_run2` ends with `physics_types_phys_tend_update_host` (the
+  physics-to-dynamics coupling reads the tendencies on the host): one download
+  per step instead of a copy in and out per suite part.
+- Host statics (`lat_deg`, `thermodynamic_active_species_{liq,ice}_idx`,
+  `tropp_p_loc`, item 4): not done -- `gen_registry` reads hand-written host
+  `.meta` with ccpp_framework's parser, which rejects `memory_space`; waits
+  for BACKLOG `capgen-free-build` (no workaround, user).
+
+Generated caps, the 35 xdsl141gpu GPU cases (24 distinct) with the new
+registry metadata vs the case's own (same xdsl-ccpp): suite caps unchanged;
+host caps enter the 8 variables in `ccpp_init`, copy them out in `ccpp_final`,
+`present` in between (cam4: the per-part `copy` of the tendencies and the
+`exit data copyout` of the energy members are gone); no new update directive
+in any cap; `ccpp_datatable.xml` differs only in file paths.
+
+Verification: xdsl143gpu, full nvhpc `aux_sima_gpu` vs `20261122-894897e-nvhpc`
+(zero tolerance): 35 tests, 34 pass, 1 known failure (`F2000_C7`, upstream missing
+PUMAS inputs), 0 FAIL.
