@@ -610,11 +610,9 @@ class ccppMain:
             "--framework-src-dir",
             default="",
             metavar="DIR",
-            help="Path to a ccpp_framework/src directory (CAM-SIMA's own). When "
-                 "given, its framework F90 files (ccpp_hashable.F90, "
-                 "ccpp_hash_table.F90, ccpp_constituent_prop_mod.F90, "
-                 "ccpp_scheme_utils.F90) are listed in the datatable utility "
-                 "files instead of the bundled xdsl_ccpp copies.",
+            help="Deprecated and ignored: the datatable's utility files are "
+                 "always xdsl_ccpp's own bundled framework sources "
+                 "(xdsl_ccpp/framework_src), never a host's ccpp_framework/src.",
         )
         parser.add_argument(
             "--legacy-mode",
@@ -1748,7 +1746,6 @@ class ccppMain:
         host_name = self.options_db.get("host_name") or ""
         root_el = build_datatable_from_module(
             self._parse_frontend(mlir_file), cap_files, host_name=host_name,
-            framework_src_dir=self.options_db.get("framework_src_dir") or "",
             # Only when a captured scheme uses a handled type: the handlers
             # need that type's modules, which another suite does not build.
             capture_sources=(self._capture_handler_sources()
@@ -2503,6 +2500,9 @@ class ccppMain:
         # forward the flag to their own subprocess below).
         set_legacy_mode(self.options_db.get("legacy_mode", False))
         set_verbosity(self.options_db.get("verbose", 1))
+        if self.options_db.get("framework_src_dir"):
+            warn_once("--framework-src-dir is deprecated and ignored: xdsl_ccpp "
+                      "uses its own bundled framework sources")
 
         if self.options_db.get("list_outputs"):
             outputs = self.predict_output_filenames()

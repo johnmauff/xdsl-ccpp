@@ -17534,3 +17534,55 @@ still loads all five modules through the wrappers.
 
 Verification: pending -- next nvhpc GPU regression. Left in an xdsl_ccpp
 build: `--framework-src-dir ccpp_framework/src` (step E).
+
+## `capgen-free-build` step E: framework runtime sources only from `xdsl_ccpp/framework_src` (2026-11-28)
+
+xdsl_ccpp builds compiled `ccpp_hashable`, `ccpp_hash_table`,
+`ccpp_constituent_prop_mod` and `ccpp_scheme_utils` from CAM-SIMA's
+`ccpp_framework/src` (`--framework-src-dir`) and the capture modules from
+xdsl_ccpp's `framework_src`: both at once. Now only the bundled copies
+(user, 2026-11-28: xdsl_ccpp takes everything from its own bundled source).
+
+- Bundled sources made a superset that behaves like ccpp_framework's
+  (ccpp_framework 32f54e6):
+  - `ccpp_constituent_prop_mod.F90`: now identical to ccpp_framework's. The
+    bundled copy zero-filled constituents without a default; ccpp_framework
+    fills every constituent with its `default_value` (`huge` when none was
+    given). User decision: match the framework bit-for-bit.
+  - `ccpp_scheme_utils.F90`: ccpp_framework's module (adds
+    `ccpp_initialize_constituent_ptr`, which `--capgen-api` caps such as
+    CAM-SIMA's call; lookups then run ccpp_framework's code exactly, through
+    the constituents object's hash table) plus the bundled
+    `ccpp_scheme_utils_set_constituents` path (linear, case-insensitive
+    search, unknown name -> `int_unassigned`, no error). One difference
+    from ccpp_framework: a lookup before either initialization returns
+    `int_unassigned` without an error (ccpp_framework: "module not
+    initialized").
+  - `ccpp_hash_table.F90`: keeps the iterative overflow-chain finalization
+    (ifx crash fix; deallocation only). `ccpp_hashable.F90`,
+    `ccpp_constituent_prop_mod.meta`: identical.
+- `tools/ccpp_datatable.py`: one list, `_FRAMEWORK_F90_FILES` (hashable,
+  hash_table, constituent_prop_mod, scheme_utils, capture_mod,
+  capture_constituents_mod, in compile order), from `framework_src` only;
+  `_REAL_FRAMEWORK_F90_FILES`, the `framework_src_dir` branch and parameter
+  removed. `ccpp_dsl --framework-src-dir` is deprecated and ignored (one
+  warning); `cam_case` (cap_oracle) no longer passes it. Resolves BACKLOG
+  `framework-src-resolution-unify`.
+- CAM-SIMA (separate commit): `cam_autogen` no longer passes
+  `--framework-src-dir`.
+- Examples: not changed. Their constituents without a default are filled
+  by their hosts after initialization (they port ccpp_framework's own
+  capgen tests, which pass with ccpp_framework's fill); if a ctest example
+  fails on a constituent value, give that constituent an explicit
+  `default_value` (zero, as before).
+- Tests: `test_datatable` (utility files = `ccpp_kinds.F90` + the six
+  bundled files, compile order) replaces the `framework_src_dir` test; 1611
+  unit tests pass; CAM-SIMA Python tests 225 pass, 2 skipped.
+
+cap_oracle diff vs HEAD (cam4 SE GPU and MPAS Kessler GPU, xdsl145gpu): every
+cap IDENTICAL; only `ccpp_datatable.xml` differs (the four framework paths in
+both utility sections now under `xdsl_ccpp/framework_src`).
+
+Verification: pending -- compiled runtime code changed, so: nvhpc GPU
+regression vs `20261122-894897e-nvhpc` (zero tolerance), gnu and nvhpc CPU
+regressions vs their baselines, and the xdsl-ccpp examples (ctest).

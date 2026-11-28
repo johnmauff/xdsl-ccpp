@@ -19,7 +19,6 @@ measured data, and will drift as items are reassessed.
 | ID | Estimate | Size |
 |---|---|---|
 | `task28-stage5-fanout` | 1-3 days | S |
-| `framework-src-resolution-unify` | 2-4 days | S |
 | `eamxx-suite-coverage-checker` | 1-3 days | S |
 | `chost-thread-safety` | 3-6 days | S-M |
 | `eamxx-phaseB-deviceptr` | 3-6 days | S-M |
@@ -85,7 +84,7 @@ measured data, and will drift as items are reassessed.
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
 | `gwd-orographic-kernel-stack` | 1-3 days (find what in `gw_drag_prof_column`'s call chain needs per-thread stack -- callee automatic arrays or spills, `-Minfo`/PTX local-memory per function; restructure; capture replay CPU+GPU; GPU regression; perf `nsys_mem` to confirm the reservation drops) | S |
-| `capgen-free-build` | 1-1.5 days (remaining: Fortran runtime sources ~0.5, generated-output identity on all case configurations ~0.5-1; then gnu/nvhpc CPU + nvhpc GPU regressions) | S-M |
+| `capgen-free-build` | 0.5-1 day (remaining: generated-output identity on all case configurations ~0.5, remove the deprecated `--framework-src-dir` later; then gnu/nvhpc CPU + nvhpc GPU regressions and the examples' ctest) | S |
 | `host-caller-device-callee-audit` | 1-2 days (read every direct call from a host scheme to a GPU-ported scheme -- rk_stratiform -> compute_cloud_fraction, clubb -> hb_pbl_dependent_coefficients, kessler driver -- and check each argument the caller changes on the host; fix as in bretherton_park_diff; GPU tests of the affected suites) | XS |
 | `gpu-port-bretherton-park` | ~8-12 days (like `zm_convr`): `caleddy` + helpers as per-column routine-seq code with per-column work arrays (bulk), `trbintd` and driver loops, device-to-device calls into the ported diffusion solver; replays (`capture_uw_vdiff`), uw_vdiff GPU subset. replay c13a; CAM5 / vdiff_bretherton_park only (re-sized 2026-11-20, was 10-20 days L) | M |
 | `cloud-sedimentation-cfint2-error-column` | <1 day if revisited (store the first failing level per column on the device, pick on the host; rk_stratiform replays CPU+GPU); only if the old message matters | XS |
@@ -219,7 +218,6 @@ separately), CHANGELOG.md L5850.
 | ID | Item | Notes | Archive |
 |---|---|---|---|
 | `suite-state-full-match` | Full capgen-v1 `ccpp_suite_state` match (integer-enum allocatable array + dedicated alloc/dealloc subroutines) | L; was deferred until after task #28 — task #28's Stages 1-4 are now done (archive L6148), so this is unblocked | L6148 |
-| `framework-src-resolution-unify` | `ccpp_datatable.py` now has three separate, inconsistent code paths deciding where a "framework" Fortran file comes from | S; found 2026-10-18 while fixing a real cam-host build failure for scheme-io-capture (see below) | -- |
 | `derecho-false-run-pass` | CIME reports `RUN PASS` for CAM runs that aborted; past regression counts were overstated | XS (tooling done; fixed upstream in cime6.6.2; CAM-SIMA #575 to update the pin); found 2026-10-21 (see below) | -- |
 | `nlcomp-multitape-duplicate-namelist` | NLCOMP FAILs on every compare run of `FKESSLER se_cslam_multitape` because CIME's namelist parser rejects the repeated `hist_file_config_nl` group, so real namelist changes in that test go unnoticed | XS; found 2026-11-18 (xdsl98; failing since at least xdsl73gpu) | -- |
 | `zm-number-concentration-compiler-diffs` | zm FPHYStest on intel differs from the gnu snapshot only in the hydrometeor number concentrations, cloud liquid number by up to 1.4e-6 (relative) -- too large for the user to accept as rounding | S; found 2026-11-09 (xdsl76i); may be a real defect that feeds into other fields later; same pattern in MCSP: `mcsp-number-concentration-compiler-diffs` | -- |
@@ -242,38 +240,7 @@ separately), CHANGELOG.md L5850.
 
 **ID: `xml-unknown-element-silent-drop`. Resolved (2026-10-20)** — `frontend/ccpp_xml.py` now raises `ValueError` for any unhandled suite-XML element (`<time_split>`/`<process_split>`/`<subcol>` or a typo); capgen-v1's own copy of the bug remains upstream.
 
-**`framework-src-resolution-unify`** -- found while diagnosing a real
-CAM-SIMA build failure (`Cannot open module file 'ccpp_capture_mod.mod'`)
-for the `scheme-io-capture` backlog item: `ccpp_datatable.py` resolves
-"which Fortran framework files does this build need, and from where" via
-three separate mechanisms, not one. (1) The non-`cam_host` path
-(`_resolve_framework_f90_files()`/`_FRAMEWORK_F90_FILES`) pulls
-`ccpp_constituent_prop_mod.F90`/`ccpp_scheme_utils.F90` from xdsl_ccpp's
-own internal `_FRAMEWORK_SRC_DIR` (`xdsl_ccpp/framework_src/`). (2) The
-`cam_host=True` path (`_REAL_FRAMEWORK_F90_FILES`) pulls a *different*,
-larger set of same-named files from an entirely separate, externally-
-supplied `framework_src_dir` -- confirmed directly to be the real
-upstream `NCAR/ccpp-framework` git submodule CAM-SIMA vendors, whose
-`ccpp_scheme_utils.F90`/`ccpp_constituent_prop_mod.F90` have genuinely
-different APIs from xdsl_ccpp's own same-named files (confirmed via a
-real diff, not assumed). (3) A third, newly-added one-off block (this
-session, fixing the build failure above) pulls `ccpp_capture_mod.F90`
-specifically from `_FRAMEWORK_SRC_DIR` *even when* `cam_host=True`,
-because that file is xdsl_ccpp's own and will never exist in the real
-upstream submodule path (2) resolves against. Three lookups, two
-different source directories, overlapping but not shared logic, and
-every future xdsl_ccpp-only framework file added under `cam_host=True`
-will need its own one-off block like (3) unless this is unified first.
-A cleaner design: one table mapping each logical framework file to
-*which* source directory it comes from (xdsl_ccpp's own package vs. the
-real external submodule), resolved and validated by one function instead
-of three. Confirmed real and current, not hypothetical -- this is what
-made diagnosing the `scheme-io-capture` build failure take real
-investigation instead of being obvious from reading the code once.
-
-Update 2026-11-24 (backlog review): the one-off block now sources two files
-(`ccpp_capture_mod.F90`, `ccpp_capture_constituents_mod.F90`); the three
-lookups are still in `ccpp_datatable.py` (L55/63/375).
+**ID: `framework-src-resolution-unify`. Resolved (2026-11-28)** -- one bundled list, `framework_src` only (`capgen-free-build` step E); CHANGELOG.md L17538.
 
 **`derecho-false-run-pass`** -- on Derecho, TestStatus says `RUN PASS` for a
 CAM run that aborted after writing its first history file. Two causes:
@@ -2884,9 +2851,9 @@ Supporting items (not tracked elsewhere):
   - `cime_config/cam_autogen.py`: scheme discovery and the datatable report
     done (steps C, D, 2026-11-28: `py_api.metadata_table_names`,
     `py_api.datatable_report`) and its ccpp_framework imports capgen-only
-    (step F); left: `--framework-src-dir ccpp_framework/src` (use the bundled
-    `xdsl_ccpp/framework_src` copies; check they match the pinned ones first;
-    see `framework-src-resolution-unify`).
+    (step F) and no longer passes `--framework-src-dir` (step E: the framework
+    Fortran sources are xdsl_ccpp's bundled copies only). Left: remove the
+    deprecated `ccpp_dsl --framework-src-dir` after a release.
   - Generic helpers: done (step A, CHANGELOG `capgen-free-build` step A,
     2026-11-28).
   - Guard: done (step F, 2026-11-28; CAM-SIMA `test_capgen_free_guard.py`).

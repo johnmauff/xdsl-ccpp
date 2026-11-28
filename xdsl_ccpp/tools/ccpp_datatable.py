@@ -52,19 +52,20 @@ from xdsl_ccpp.tools.ctx_utils import make_ccpp_context
 # its own copies under capgen/src/ rather than expecting a host to supply
 # them.
 _FRAMEWORK_SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "framework_src")
+# The only framework sources a host compiles with the caps (capgen-free-build
+# step E: never ccpp_framework's own src, never a mix), in compile order:
+# ccpp_hashable before ccpp_hash_table, both before ccpp_constituent_prop_mod,
+# which ccpp_scheme_utils and ccpp_capture_constituents_mod use;
+# ccpp_capture_mod (--capture-scheme's runtime) before
+# ccpp_capture_constituents_mod. The capture modules are listed always: small,
+# self-contained, and simpler than threading "is capture active" through.
 _FRAMEWORK_F90_FILES = (
-    "ccpp_constituent_prop_mod.F90",
-    "ccpp_scheme_utils.F90",
-)
-
-# Framework files listed from --framework-src-dir (in compile order so
-# ccpp_hashable is ready before ccpp_hash_table, and both before
-# ccpp_constituent_prop_mod which depends on them).
-_REAL_FRAMEWORK_F90_FILES = (
     "ccpp_hashable.F90",
     "ccpp_hash_table.F90",
     "ccpp_constituent_prop_mod.F90",
     "ccpp_scheme_utils.F90",
+    "ccpp_capture_mod.F90",
+    "ccpp_capture_constituents_mod.F90",
 )
 
 
@@ -288,7 +289,6 @@ def build_datatable(
     mlir_text: str,
     cap_files: list[str],
     host_name: str = "",
-    framework_src_dir: str = "",
 ) -> ET.Element:
     """Build an ``ElementTree`` element tree representing the datatable.
 
@@ -296,16 +296,13 @@ def build_datatable(
         mlir_text: The frontend MLIR text (before optimization passes).
         cap_files: Absolute or relative paths to the generated ``.F90`` files.
         host_name: Optional host model name written into the root element.
-        framework_src_dir: Path to a ccpp_framework/src directory (CAM-SIMA's
-            own). When given, its framework F90 files are listed instead of
-            the bundled ones.
 
     Returns:
         An ``xml.etree.ElementTree.Element`` for the ``<datatable>`` root.
     """
     module = Parser(make_ccpp_context(), mlir_text).parse_op()
     return build_datatable_from_module(
-        module, cap_files, host_name=host_name, framework_src_dir=framework_src_dir,
+        module, cap_files, host_name=host_name,
     )
 
 
@@ -313,7 +310,6 @@ def build_datatable_from_module(
     module: builtin.ModuleOp,
     cap_files: list[str],
     host_name: str = "",
-    framework_src_dir: str = "",
     capture_sources: "tuple[str, ...]" = (),
 ) -> ET.Element:
     """``build_datatable`` for an already-parsed frontend module, which it
@@ -337,8 +333,8 @@ def build_datatable_from_module(
     if host_name:
         root.set("host_name", host_name)
 
-    # Utility files: ccpp_kinds.F90 (generated, if present) + bundled
-    # framework F90 files. Collected once and written into both <ccpp_files>
+    # Utility files: ccpp_kinds.F90 (generated, if present) + xdsl_ccpp's
+    # bundled framework F90 files (_FRAMEWORK_F90_FILES). Collected once and written into both <ccpp_files>
     # and <capgen_files> because xdsl_ccpp's cmake reader uses <ccpp_files>
     # while capgen-v1's ccpp_datafile.py DatatableReport("utility_files")
     # reads from <capgen_files>.
@@ -346,43 +342,7 @@ def build_datatable_from_module(
     for cap in sorted(cap_files):
         if os.path.basename(str(cap)) == "ccpp_kinds.F90":
             utility_file_texts.append(str(cap))
-    if framework_src_dir:
-        for name in _REAL_FRAMEWORK_F90_FILES:
-            path = os.path.join(framework_src_dir, name)
-            if not os.path.isfile(path):
-                raise FileNotFoundError(
-                    f"real framework file not found: {path!r}\n"
-                    f"  (framework_src_dir={framework_src_dir!r})"
-                )
-            utility_file_texts.append(os.path.abspath(path))
-        # ccpp_capture_mod.F90 (--capture-scheme's runtime library) is
-        # xdsl_ccpp's own file, never part of the real upstream NCAR
-        # ccpp-framework framework_src_dir points at --
-        # confirmed the hard way against a real CAM-SIMA build ("Cannot
-        # open module file 'ccpp_capture_mod.mod'"), since
-        # _REAL_FRAMEWORK_F90_FILES above only ever resolves against that
-        # external submodule path, which will never contain it. Sourced
-        # instead from xdsl_ccpp's own internal _FRAMEWORK_SRC_DIR -- the
-        # same place the branch below already sources its
-        # own framework files from. Included unconditionally (not only
-        # when --capture-scheme is actually active for this build): it's
-        # small and self-contained (depends only on ccpp_kinds), so
-        # unconditional inclusion is simpler than threading "is capture
-        # active" into this function just to decide whether to add one
-        # file. ccpp_capture_constituents_mod.F90 (the constituent
-        # properties' capture) follows it: it uses ccpp_capture_mod and the
-        # framework's ccpp_constituent_prop_mod listed above.
-        for _capture_name in ("ccpp_capture_mod.F90", "ccpp_capture_constituents_mod.F90"):
-            _capture_mod_path = os.path.join(_FRAMEWORK_SRC_DIR, _capture_name)
-            if not os.path.isfile(_capture_mod_path):
-                raise FileNotFoundError(
-                    "xdsl_ccpp installation is incomplete: required framework "
-                    f"Fortran source file not found: {_capture_mod_path!r}"
-                )
-            utility_file_texts.append(os.path.abspath(_capture_mod_path))
-    else:
-        for framework_file in _resolve_framework_f90_files():
-            utility_file_texts.append(framework_file)
+    utility_file_texts += _resolve_framework_f90_files()
     utility_file_texts += [os.path.abspath(p) for p in capture_sources
                            if os.path.abspath(p) not in utility_file_texts]
 

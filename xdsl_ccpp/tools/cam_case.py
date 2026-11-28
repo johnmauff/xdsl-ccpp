@@ -132,7 +132,6 @@ def generator_args(case: CamCase, out_dir: str) -> list[str]:
         "--emit-resolved-vars", os.path.join(out_dir, "resolved_vars.json"),
         "--legacy-mode",
         "--cam-host",
-        "--framework-src-dir", case.framework_src_dir,
         "--kind-map", "r8:REAL64",
     ]
     if case.preproc_defs:
@@ -150,7 +149,6 @@ def generator_options(case: CamCase) -> dict:
         "scheme_files": list(case.scheme_files),
         "host_files": list(case.host_files),
         "host_name": "cam", "capgen_api": True, "legacy_mode": True,
-        "framework_src_dir": case.framework_src_dir,
         "kind_map": ["r8:REAL64"], "verbose": 0,
     }
     if case.directive:
