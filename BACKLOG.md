@@ -80,7 +80,8 @@ measured data, and will drift as items are reassessed.
 | `aerosol-objects-as-scheme-arguments` | decision first (upstream: atmospheric_physics + CAM-SIMA aerosol owners); then ~3-5 days: BAM aerosol data as plain array arguments of `ndrop_bam_ccpp` / `nucleate_ice_ccpp` via an interstitial, recapture, replays; prerequisite for their replays and GPU ports | S |
 | `gpu-history-accumulate` | stages 1-2 done and verified (CHANGELOG.md L16939), RRTMGP diagnostics done (L16997); left: commits, full `aux_sima_gpu`, upstream PRs | XS |
 | `device-capable-host-routines` | 1-2 days (host-supplied list of device-capable routines as a neutral input; classify dummies passed unmodified only to them as `device_capable`; unit tests; cap_oracle on every diagnostics scheme) | XS |
-| `resident-physics-state` | 7-12 days (inventory ~1, xdsl-ccpp ~1-2, CAM-SIMA residency + boundary syncs ~4-6, optional derived state on the device ~2-3; plan `CAM-SIMA.xdsl-ccpp/resident_physics_state_plan.md`) | M |
+| `gpu-dycore-boundary-residency` | deferred until the dycore runs on the GPU; then ~4-6 days (dycore state, derived state, constituents whole-run resident, boundary syncs gone; tracer-data interpolation on the device) | M |
+| `gpu-scheme-launch-overhead` | design first (~1 day: per-scheme kernel launch and sync counts from perf29's nsys); then per scheme, ~0.5-1 day each (fuse kernels, drop per-call waits/updates) | S-M |
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
 | `gwd-orographic-kernel-stack` | 1-3 days (find what in `gw_drag_prof_column`'s call chain needs per-thread stack -- callee automatic arrays or spills, `-Minfo`/PTX local-memory per function; restructure; capture replay CPU+GPU; GPU regression; perf `nsys_mem` to confirm the reservation drops) | S |
@@ -2529,7 +2530,7 @@ Supporting items (not tracked elsewhere):
 - `gpu-cam4-unused-device-args` — **Resolved (2026-11-21)** -- CHANGELOG.md L16629, L16750.
 - `gpu-cam4-host-uses-in-device-schemes` — **Resolved (2026-11-24)** -- CHANGELOG.md L17099 (last piece; earlier L16727, L16704, L16629).
 - **ID: `odv-col-aod-device-write`. Resolved (2026-11-24)** -- CHANGELOG.md L17052.
-- `tracer-data-device-interpolation` — **Resolved (2026-11-24, `zi` fix; device interpolation deferred by the user)** -- CHANGELOG.md L17074. Reconfirmed 2026-11-28: revisit with `resident-physics-state` groups C/F once the dycore runs on the GPU (plan `CAM-SIMA.xdsl-ccpp/tracer_data_device_plan.md`).
+- `tracer-data-device-interpolation` — **Resolved (2026-11-24, `zi` fix; device interpolation deferred by the user)** -- CHANGELOG.md L17074. Reconfirmed 2026-11-28: now part of `gpu-dycore-boundary-residency` (plan `CAM-SIMA.xdsl-ccpp/tracer_data_device_plan.md`).
 - `gpu-cam4-host-scheme-syncs` — **Resolved (2026-11-21)** -- CHANGELOG.md L16704, L16750.
 - `gpu-run-local-suite-owned-alloc` — **RRTMGP's per-call scratch arrays
   are allocated and created on the device every step.** Added 2026-11-20
@@ -2827,22 +2828,32 @@ Supporting items (not tracked elsewhere):
   (~0.9-1.6 GB per A100) if radiation sets the peak -- check with perf27
   (`nsys_mem`) first; bit-for-bit (only lifetimes move). Related, larger:
   column chunking of RRTMGP (every g-point array scales with columns per call).
-- `resident-physics-state` — **Keep physics state on the GPU across time steps.**
-  Added 2026-11-24. Plan: `CAM-SIMA.xdsl-ccpp/resident_physics_state_plan.md`.
-  perf26 nsys (rank 0): the host cap and the dycore coupling's direct
-  `qneg`/`geopotential_temp` calls move 6.1 GB/day; the floor with a CPU
-  dycore is ~0.7-1.1 (coupler ~0.05, constituents and dycore state once each
-  way per step). Host time in those constructs ~2.5 s/day (inferred upper
-  bound on the saving). Design: CAM-SIMA declares its device variables in host
-  metadata (registry attribute), creates them at allocation and syncs at its
-  own boundaries (d_p/p_d coupling, import/export, restart, snapshot
-  read/check); host `memory_space = device` makes the cap emit `present` only,
-  with no per-step enter/exit and no constituent step syncs.
-  Status 2026-11-28: all planned items done (groups A, B, D, E; minor items
-  1-3; item 4 host statics, xdsl145gpu). Deferred until the dycore runs on
-  the GPU: groups C (dycore state), F (constituents) and item 5
-  (`tracer-data-device-interpolation`). Left: the one perf run measuring the
-  saving against perf26.
+- `resident-physics-state` — **Resolved (closed 2026-11-28)** -- groups A, B, D, E, minor items 1-4 done; C, F and tracer interpolation moved to `gpu-dycore-boundary-residency`; perf28/perf29 results CHANGELOG.md L17597.
+- `gpu-dycore-boundary-residency` — **Keep the dycore state and the constituents on
+  the GPU once the dycore runs there.** Added 2026-11-28 (deferred parts of
+  `resident-physics-state`, user decisions 2026-11-24/25/28). Groups C (dycore
+  and derived state: `u`, `v`, `T`, pressures, `omega`, `phis`, `exner`,
+  `zi`, ...), F (`lc_constituent_array`) and `tracer-data-device-interpolation`
+  (plan `CAM-SIMA.xdsl-ccpp/tracer_data_device_plan.md`). perf29 (rank 0):
+  constituents 2.13 GB/day (4 copies each way per step, one around each group
+  call; 0.63 s/day host time), dycore + derived state 0.68, the dycore's direct
+  `qneg`/`geopotential_temp`/`update_dry_static_energy` calls 1.0 GB/day.
+  Design is in `resident_physics_state_plan.md` (host declares the array
+  resident, no constituent step syncs). Pitfalls: those direct calls read a
+  present device copy (the 2026-11-12 cam4 SE/MPAS NaNs); the
+  constituent array has host aliases (aerosol state objects, MUSICA first-step
+  init, default values in `phys_comp.F90`). Not done meanwhile: within-step
+  constituent residency (~0.4-0.5 s/day, would be removed again; user
+  2026-11-28).
+- `gpu-scheme-launch-overhead` — **GPU schemes are bound by launch and
+  synchronization, not compute.** Added 2026-11-28 (perf29 nsys, rank 0): 89%
+  of the GPU schemes' CPU time is in the OpenACC/CUDA runtime, against 1.34
+  s/day of kernel time. Design first: per scheme, count kernel launches,
+  implicit waits and `update`/data constructs per call from perf29's sqlite
+  (`/glade/derecho/scratch/dennis/fphys_xdsl_test/SMS_Ld1.mpasa120_mpasa120.QPC4.derecho_nvhpc.cam-perf_analy_ic_cam4_derecho_gpu.perf29/run/nsys_rank0.sqlite`),
+  then fuse kernels and remove per-call syncs in the heaviest schemes.
+  Related: `gpu-async-queues` (idea), `radiation-column-blocking` (same
+  overhead noted for RRTMGP).
 - `capgen-free-build` — **xdsl_ccpp CAM-SIMA builds use no part of
   ccpp_framework.** Added 2026-11-25. User: xdsl_ccpp must be "a complete drop
   in replacement for the existing capgen ... no lingering capgen

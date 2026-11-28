@@ -17593,3 +17593,62 @@ baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
 (xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
 (their ERS tests fail on upstream's missing restart reading, now excluded).
 Still pending: the xdsl-ccpp examples (ctest), for the constituent default fill.
+
+## `resident-physics-state`: closed; perf28/perf29 results (2026-11-28)
+
+Done: groups A (73 physics-only variables), B (coupler fields), D
+(`coszrs_rad`), E (`sgh`/`landm`); minor items 1-2 (energy members,
+tendencies); item 3 (`gpu-conversion-residency`); item 4 (host statics).
+Deferred until the dycore runs on the GPU (user): groups C (dycore and derived
+state), F (constituents), item 5 (`tracer-data-device-interpolation`) --
+BACKLOG `gpu-dycore-boundary-residency`.
+
+perf28 (clean, MPAS 120 km cam4, 1 GPU node, 24 ranks) vs perf25 (4 CPU nodes;
+and the clean GPU run before this work), s/day, slowest rank:
+
+| | 4 CPU nodes (perf25) | GPU before (perf25) | GPU now (perf28) |
+|---|---|---|---|
+| phys_run1 | 4.44 | 3.56 | 2.72 |
+| phys_run2 | 0.21 | 0.89 | 0.76 |
+| phys_timestep_init | 0.05 | 0.59 | 0.58 |
+| physics (run, mean over ranks) | 4.26 | 4.13 | 3.31 |
+| d_p + p_d coupling | 0.29 | 2.58 | 2.56 |
+| whole model | 12.39 | 79.61 | 82.44 |
+
+Physics on one GPU node is now 1.16x (slowest rank, incl. timestep_init) to
+1.29x (mean, run phases) faster than on four CPU nodes (perf25: 0.92-1.03x).
+The whole model is still 6.7x faster on the CPU nodes (MPAS dycore on the GPU
+node's CPU cores); perf28's +3 s/day over perf25 is one rank stalling in
+`small_step_prep` (no dycore change).
+
+perf29 (nsys, rank 0) vs perf26, transfers in the run phase, GB/day, same
+grouping (to GPU / to host):
+
+| | perf26 | perf29 |
+|---|---|---|
+| physics-only fields | 1.37 / 0.83 | 0.22 / 0.07 |
+| `phys_tend` | 0.11 / 0.11 | 0.00 / 0.05 |
+| coupler `cam_in`/`cam_out` | 0.04 / 0.02 | 0.02 / 0.02 |
+| constituents (deferred) | 1.06 / 1.06 | 1.06 / 1.06 |
+| dycore + derived state (deferred) | 0.49 / 0.20 | 0.48 / 0.20 |
+| dycore's direct `qneg`/`geopotential_temp` (deferred) | 0.70 / 0.30 | 0.70 / 0.30 |
+| **total** | **3.75 / 2.51** | **2.48 / 1.70** |
+
+Total 6.26 -> 4.18 GB/day (-33%); the targeted categories -90%. Host time in
+the cap's data constructs 1.29 -> 0.54 s/day. About 80% of what is left is
+deferred boundary data. The plan's 0.7-1.1 GB/day floor assumed constituents
+and dycore state once each way per step, i.e. groups C and F.
+
+Considered and not done (user, 2026-11-28): keeping `lc_constituent_array` on
+the device within a step (timestep_init through `physics_after_coupler`; today
+copied both ways around each of the 4 group calls: 2.13 GB/day, 0.63 s/day host
+wall time on profiled rank 0). Saving ~0.4-0.5 s/day (~10-15% of GPU physics,
+<1% of the model); removed again once the dycore runs on the GPU; risky (host
+aliases of the array, host code between the physics phases; the 2026-11-12
+whole-run attempt gave full-model NaNs that FPHYStest missed).
+
+perf29 also found: the GPU schemes spend 89% of their CPU time in the
+OpenACC/CUDA runtime (launch and synchronization) against 1.34 s/day of GPU
+kernels -- BACKLOG `gpu-scheme-launch-overhead`.
+
+Reports: `/glade/work/dennis/cam_sima_perf/perf28.md`, `perf29.md`.
