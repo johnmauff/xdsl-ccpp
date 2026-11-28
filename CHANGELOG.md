@@ -17407,5 +17407,67 @@ Identity (generation only): the fields `gen_registry` uses, both readers,
 dycore: generated files, File objects, IC names, constituents, restart and
 initial-value lists identical.
 
-Verification: pending -- with `resident-physics-state` item 4 (nvhpc GPU
-regression vs `20261122-894897e-nvhpc`; CPU output unchanged by design).
+Verification: xdsl145gpu with `resident-physics-state` item 4 (34 PASS,
+1 KNOWN vs `20261122-894897e-nvhpc`); CPU output unchanged by design.
+
+## `resident-physics-state` item 4: host statics resident on the device (2026-11-28)
+
+CAM-SIMA only (hand-written host `.meta`, possible since `capgen-free-build`
+step B): `memory_space = device` on `lat_deg` (`physics_grid.meta`),
+`thermodynamic_active_species_{liq,ice}_idx` (`air_composition.meta`) and
+`tropp_p_loc` (`tropopause_climo_read.meta`). All four are set once in
+`cam_init` before `phys_init` (`phys_grid_init`, `air_composition_init`,
+`tropopause_climo_read_file`), never written afterwards, and only
+`intent(in)` in every scheme, so no host sync is needed: the cap's entry at
+suite initialize carries the final values.
+
+cap_oracle (the 7 xdsl144gpu cam4 cases): `diff --base HEAD` IDENTICAL (step
+B's parser changes alter no cap); against the caps xdsl144gpu built, only
+`cam_ccpp_cap.F90` changes, 183 `!$acc` lines in every configuration: the
+four join the initialize `enter data copyin`/finalize `exit data copyout`
+and the `present` lists; their per-call `copyin` (`tropp_p_loc`, `lat_deg`)
+and per-group enter/exit (species indices) are gone. Suite caps unchanged.
+14 of the GPU test configurations use them.
+
+Verification: xdsl145gpu, full nvhpc `aux_sima_gpu` (35 tests) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit, 1 KNOWN (F2000_C7,
+upstream RUN failure). This also covers `capgen-free-build` step B (the
+registry generator read the host `.meta` with xdsl_ccpp).
+
+## `capgen-free-build` step A: CAM-SIMA's generator helpers in `cam_gen_tools` (2026-11-28)
+
+CAM-SIMA only. New package `cime_config/cam_gen_tools/`: exact copies of
+five ccpp_framework 32f54e6 modules (`fortran_write.py`, `xml_tools.py`,
+`parse_source.py`, `parse_object.py`, `parse_log.py`; Apache-2.0,
+provenance in its `__init__.py`). Only the imports between them changed:
+relative, and `xml_tools.py` no longer puts its own directory first on
+`sys.path` (in a capgen build that would have let the copies shadow
+ccpp_framework's modules of the same names, or the reverse). `__init__.py`
+exports the names `parse_tools`/`fortran_tools` export from them.
+
+- Rewired to `cam_gen_tools` (both generators): `create_readnl_files.py`,
+  `hist_config.py`, `cam_build_cache.py`, `cam_autogen.py`
+  (`read_xml_file`), `generate_registry_data.py`, `write_init_files.py`,
+  `write_restart_physics.py`; each puts `cime_config` on the path itself
+  instead of `ccpp_framework/scripts`. `metadata_file_to_files` takes a
+  logger (was a `CCPPFrameworkEnv` used only as a logger holder); the capgen
+  metadata reader builds its own and imports `framework_env`/
+  `metadata_table` on first use.
+- Error classes: code that raised ccpp_framework's `CCPPError`/
+  `ParseInternalError` now raises `cam_gen_tools`'; the catches are in the
+  same rewired modules. Tests updated: `test_build_cache`,
+  `test_create_readnl_files` (`assertRaises` class), `test_registry`
+  (logger, class).
+- Checks: CAM-SIMA Python tests 223 pass. The 2 failures
+  (`RegistryTest::test_good_complete_registry`, `test_missing_use_statement`)
+  are not step A: the capgen reader rejects item 4's `memory_space` marks in
+  `physics_grid.meta` (capgen builds of this branch; open decision). Identity,
+  generation only: HEAD's Python vs the working tree's, registry on SE, MPAS,
+  none (xdsl_ccpp reader) and the namelist readers of all 42 scheme namelist
+  XMLs: 94 files IDENTICAL. An xdsl_ccpp registry generation with the six
+  generator modules imported loads no ccpp_framework module and has none on
+  `sys.path`.
+
+Verification: pending -- next nvhpc GPU regression (output identical by the
+check above). Remaining ccpp_framework uses in an xdsl_ccpp build:
+`cam_autogen.py` (steps C, D, E, F).
