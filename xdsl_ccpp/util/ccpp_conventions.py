@@ -284,6 +284,19 @@ CCPP_LOOP_BOUND_STD_NAMES: frozenset = frozenset(
     {CCPP_LOOP_BEGIN_STD_NAME, CCPP_LOOP_END_STD_NAME}
 )
 
+# Loop variables (valid only in run phases) and framework constants: a host
+# declares them for the cap's benefit, they are not host data. A host's own
+# metadata readers (read_host_metadata) leave them out, as ccpp_framework's
+# variable_list(loop_vars=False, consts=False) does.
+CCPP_LOOP_VAR_STD_NAMES: frozenset = frozenset({
+    CCPP_LOOP_EXTENT_STD_NAME,
+    CCPP_LOOP_BEGIN_STD_NAME,
+    CCPP_LOOP_END_STD_NAME,
+    "vertical_layer_index",
+    "vertical_interface_index",
+})
+CCPP_CONSTANT_STD_NAMES: frozenset = frozenset({"ccpp_constant_one"})
+
 
 # ── Deprecated standard names ────────────────────────────────────────────────
 # Rejected by default, matching real capgen-v1's own strict posture; still

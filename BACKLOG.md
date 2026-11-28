@@ -85,7 +85,7 @@ measured data, and will drift as items are reassessed.
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
 | `gwd-orographic-kernel-stack` | 1-3 days (find what in `gw_drag_prof_column`'s call chain needs per-thread stack -- callee automatic arrays or spills, `-Minfo`/PTX local-memory per function; restructure; capture replay CPU+GPU; GPU regression; perf `nsys_mem` to confirm the reservation drops) | S |
-| `capgen-free-build` | 5-7 days (CAM-SIMA helpers ~1.5-2, `gen_registry` host `.meta` via xdsl_ccpp's parser ~1-2 (first: unblocks `resident-physics-state` item 4), scheme discovery + datatable report ~1, Fortran runtime sources ~0.5, import guard + test ~0.5, generated-output identity on all case configurations ~0.5-1; then gnu/nvhpc CPU + nvhpc GPU regressions) | S-M |
+| `capgen-free-build` | 4-5 days (remaining: CAM-SIMA helpers ~1.5-2, scheme discovery + datatable report ~1, Fortran runtime sources ~0.5, import guard + test ~0.5, generated-output identity on all case configurations ~0.5-1; then gnu/nvhpc CPU + nvhpc GPU regressions) | S-M |
 | `host-caller-device-callee-audit` | 1-2 days (read every direct call from a host scheme to a GPU-ported scheme -- rk_stratiform -> compute_cloud_fraction, clubb -> hb_pbl_dependent_coefficients, kessler driver -- and check each argument the caller changes on the host; fix as in bretherton_park_diff; GPU tests of the affected suites) | XS |
 | `gpu-port-bretherton-park` | ~8-12 days (like `zm_convr`): `caleddy` + helpers as per-column routine-seq code with per-column work arrays (bulk), `trbintd` and driver loops, device-to-device calls into the ported diffusion solver; replays (`capture_uw_vdiff`), uw_vdiff GPU subset. replay c13a; CAM5 / vdiff_bretherton_park only (re-sized 2026-11-20, was 10-20 days L) | M |
 | `cloud-sedimentation-cfint2-error-column` | <1 day if revisited (store the first failing level per column on the device, pick on the host; rk_stratiform replays CPU+GPU); only if the old message matters | XS |
@@ -2879,10 +2879,9 @@ Supporting items (not tracked elsewhere):
   (`physics_grid.meta` etc.), blocking `resident-physics-state` item 4 (host
   statics `lat_deg`, `thermodynamic_active_species_{liq,ice}_idx`,
   `tropp_p_loc`). Remaining ccpp_framework uses in an xdsl_ccpp build:
-  - `src/data/generate_registry_data.py`: `metadata_table.parse_metadata_file`
-    (host `.meta`), `framework_env`, `parse_tools`, `fortran_tools` -- move
-    the host-`.meta` read to xdsl_ccpp's `parse_meta_file` through a CAM-SIMA
-    adapter (lazy import, as `resolved_var_xdsl_ccpp.py`); do this first.
+  - `src/data/generate_registry_data.py`: `framework_env`, `parse_tools`,
+    `fortran_tools` (generic helpers, below). The host-`.meta` read is done
+    (step B, CHANGELOG `capgen-free-build` step B, 2026-11-28).
   - `cime_config/cam_autogen.py`: `metadata_table.find_scheme_names` (scheme
     discovery), `ccpp_datafile.datatable_report` (utility files and
     dependencies from the datatable xdsl_ccpp writes),

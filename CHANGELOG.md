@@ -17373,3 +17373,39 @@ configuration IDENTICAL.
 
 Verification: xdsl144gpu, 7 cam4 nvhpc GPU tests (SE and MPAS, QPC4 and F compsets, debug
 and production) all PASS, bit-for-bit against the CPU baseline `20261122-894897e-nvhpc`.
+
+## `capgen-free-build` step B: host `.meta` read by xdsl_ccpp in `gen_registry` (2026-11-28)
+
+CAM-SIMA's registry generator read the 28 hand-written host `.meta` files with
+ccpp_framework's `parse_metadata_file`, which rejects `memory_space`; that
+blocked `resident-physics-state` item 4 (host statics on the device).
+
+- `py_api.read_host_metadata(path)`: host tables as plain records
+  (`HostTable`: name, type, module, variables, file, line; `HostVariable`:
+  local/standard name, units, type, kind, protected, dimensions, every
+  property, line). Module = `module_name`, else the file stem; CCPP loop
+  variables and constants left out (new `CCPP_LOOP_VAR_STD_NAMES`,
+  `CCPP_CONSTANT_STD_NAMES` in `ccpp_conventions`); names keep their case.
+- `parse_meta_file`: malformed input is a `CcppInputError` with `file:line`
+  instead of an `assert` (line outside a table, missing `=`, unknown table
+  property or type, arg table before table properties, no table); an
+  argument declared twice in one arg table is now an error (it silently
+  replaced the first). Tables and arguments record their line. All 227
+  CAM-SIMA `.meta` files still parse.
+- CAM-SIMA (separate commit): `host_meta.py` (neutral records),
+  `host_meta_xdsl_ccpp.py` (adapter, lowercases names as ccpp_framework
+  does), `metadata_file_to_files` takes either reader, `gen_registry(...,
+  ccpp_generator=)`, `cam_autogen`/`cam_config` pass the case's generator;
+  the in-process xdsl_ccpp path probe is one helper.
+- Tests: `tests/unit/test_read_host_metadata.py` (records, module rule,
+  filter, 12 error cases); 1606 unit tests pass. CAM-SIMA:
+  `test_registry.py` runs every test with both readers (58 pass); all 225
+  Python unit tests pass.
+
+Identity (generation only): the fields `gen_registry` uses, both readers,
+28 registry `.meta` files: 0 differ. `gen_registry` on SE, MPAS and no
+dycore: generated files, File objects, IC names, constituents, restart and
+initial-value lists identical.
+
+Verification: pending -- with `resident-physics-state` item 4 (nvhpc GPU
+regression vs `20261122-894897e-nvhpc`; CPU output unchanged by design).

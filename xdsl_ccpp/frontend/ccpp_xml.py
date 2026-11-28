@@ -85,11 +85,24 @@ class CCPPTableProperties(CCPPItem):
 
     _VALID_ARRAY_LAYOUTS = ("column_major", "row_major")
     _VALID_LANGUAGES = ("fortran", "c++")
+    _KEYS = ("name", "type", "dependencies", "dependencies_path", "source_path",
+             "array_layout", "language", "kind_spec", "module_name")
 
     def setAttr(self, key, value):
+        if key not in self._KEYS:
+            raise CcppInputError(
+                f"unknown [ccpp-table-properties] property '{key}' "
+                f"(expected one of {', '.join(self._KEYS)})"
+            )
         # Coerce raw string 'type' values into the CCPPType enum
         if key == "type" and isinstance(value, str):
-            value = CCPPType(value)
+            try:
+                value = CCPPType(value)
+            except ValueError:
+                raise CcppInputError(
+                    f"unknown table type '{value}' (expected one of "
+                    f"{', '.join(t.value for t in CCPPType)})"
+                ) from None
         if key == "array_layout" and value not in self._VALID_ARRAY_LAYOUTS:
             raise CcppInputError(
                 f"array_layout must be one of {self._VALID_ARRAY_LAYOUTS}, got '{value}'"
@@ -105,9 +118,7 @@ class CCPPTableProperties(CCPPItem):
                 entry = entry.strip()
                 if entry and entry.lower() != "none":
                     self.dependencies.append(entry)
-        super().setAttr(key, value, ["name", "type", "dependencies", "dependencies_path",
-                                     "source_path", "array_layout", "language", "kind_spec",
-                                     "module_name"])
+        super().setAttr(key, value, self._KEYS)
 
 
 class CCPPArgumentTable(CCPPItem):
@@ -493,6 +504,11 @@ def parse_meta_file(filename, is_scheme):
     def _flush_table_properties():
         nonlocal current_table_properties, table_arg_tables
         if current_table_properties is None:
+            if table_arg_tables:
+                raise CcppInputError(
+                    f"{filename}:{table_arg_tables[0].line_no}: [ccpp-arg-table] "
+                    "before any [ccpp-table-properties]"
+                )
             return
         completed.append(MetaData(current_table_properties, table_arg_tables))
         current_table_properties = None
@@ -519,10 +535,12 @@ def parse_meta_file(filename, is_scheme):
                 if token == "ccpp-table-properties":
                     _flush_table_properties()
                     current_table_properties = CCPPTableProperties()
+                    current_table_properties.line_no = line_no
                     parse_state = MetaParseState.PROPERTIES
                 elif token == "ccpp-arg-table":
                     parse_state = MetaParseState.ARG_TABLE
                     current_arg_table = CCPPArgumentTable()
+                    current_arg_table.line_no = line_no
                 else:
                     # Anything reaching here is already known not to be one
                     # of the two table/arg-table headers (checked above), and
@@ -552,22 +570,38 @@ def parse_meta_file(filename, is_scheme):
                     _check_meta_expr(parse_local_name, arg_name, filename, line_no)
                     if current_arg is not None:
                         current_arg_table.setFunctionArgument(current_arg)
+                    if any(n.lower() == arg_name.lower()
+                           for n in current_arg_table.function_arguments):
+                        raise CcppInputError(
+                            f"{filename}:{line_no}: argument '{arg_name}' declared "
+                            f"twice in [ccpp-arg-table] "
+                            f"'{current_arg_table.attrs.get('name', '')}'"
+                        )
                     parse_state = MetaParseState.ARG
                     current_arg = CCPPArgument(arg_name)
+                    current_arg.line_no = line_no
             else:
-                assert parse_state != MetaParseState.NONE
+                if parse_state == MetaParseState.NONE:
+                    raise CcppInputError(
+                        f"{filename}:{line_no}: '{sline}' outside any "
+                        "[ccpp-table-properties] or [ccpp-arg-table]"
+                    )
                 for part in sline.split("|"):
                     part = part.strip()
                     if not part:
                         continue
-                    assert "=" in part
+                    if "=" not in part:
+                        raise CcppInputError(
+                            f"{filename}:{line_no}: expected 'key = value', got '{part}'"
+                        )
                     key, value = part.split("=", 1)
                     key, value = key.strip(), value.strip()
                     if parse_state == MetaParseState.PROPERTIES:
-                        assert current_table_properties is not None
-                        current_table_properties.setAttr(key, value)
+                        try:
+                            current_table_properties.setAttr(key, value)
+                        except CcppInputError as e:
+                            raise CcppInputError(f"{filename}:{line_no}: {e}") from None
                     elif parse_state == MetaParseState.ARG_TABLE:
-                        assert current_arg_table is not None
                         current_arg_table.setAttr(key, value)
                     elif parse_state == MetaParseState.ARG:
                         assert current_arg is not None
@@ -581,7 +615,8 @@ def parse_meta_file(filename, is_scheme):
         table_arg_tables.append(current_arg_table)
     _flush_table_properties()
 
-    assert completed
+    if not completed:
+        raise CcppInputError(f"{filename}: no [ccpp-table-properties] table")
     return completed
 
 

@@ -27,6 +27,7 @@ from xdsl.utils.hints import isa
 
 from xdsl_ccpp.dialects import ccpp
 from xdsl_ccpp.frontend.ccpp_xml import ccppXML, parse_meta_file
+from xdsl_ccpp.util.errors import CcppInputError
 
 
 def _table_properties_op(module):
@@ -212,7 +213,7 @@ class TestSourcePathAndDependenciesPath:
         """The old, nonstandard key this codebase used to accept in place of
         the real dependencies_path -- confirms it's genuinely gone, not just
         silently ignored."""
-        with pytest.raises(AssertionError):
+        with pytest.raises(CcppInputError, match=r":4: unknown .*'relative_path'"):
             build_module(
                 [
                     "[ccpp-table-properties]\n"
