@@ -17471,9 +17471,11 @@ exports the names `parse_tools`/`fortran_tools` export from them.
   generator modules imported loads no ccpp_framework module and has none on
   `sys.path`.
 
-Verification: pending -- next nvhpc GPU regression (output identical by the
-check above). Remaining ccpp_framework uses in an xdsl_ccpp build:
-`cam_autogen.py` (steps C, D, E, F).
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
+Remaining ccpp_framework uses then: `cam_autogen.py` (steps C, D, E, F; done since).
 
 ## `capgen-free-build` steps C, D: scheme discovery and datatable report from xdsl_ccpp (2026-11-28)
 
@@ -17499,9 +17501,10 @@ identical, `_find_metadata_files` scheme -> files map identical (291
 schemes). Both reports on the 35 xdsl145gpu datatables, both items:
 identical (up to 7 utility files, 74 dependencies).
 
-Verification: pending -- next nvhpc GPU regression. Left in an xdsl_ccpp
-build: `cam_autogen`'s module-level ccpp_framework imports (step F) and
-`--framework-src-dir` (step E).
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
 
 ## `capgen-free-build` step F: ccpp_framework imports capgen-only, with a guard test (2026-11-28)
 
@@ -17532,8 +17535,10 @@ module-level imports; a capgen-only call added to the runtime script fails it
 Checks: CAM-SIMA Python tests 225 pass, 2 skipped (step A). The capgen path
 still loads all five modules through the wrappers.
 
-Verification: pending -- next nvhpc GPU regression. Left in an xdsl_ccpp
-build: `--framework-src-dir ccpp_framework/src` (step E).
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
 
 ## `capgen-free-build` step E: framework runtime sources only from `xdsl_ccpp/framework_src` (2026-11-28)
 
@@ -17583,6 +17588,8 @@ cap_oracle diff vs HEAD (cam4 SE GPU and MPAS Kessler GPU, xdsl145gpu): every
 cap IDENTICAL; only `ccpp_datatable.xml` differs (the four framework paths in
 both utility sections now under `xdsl_ccpp/framework_src`).
 
-Verification: pending -- compiled runtime code changed, so: nvhpc GPU
-regression vs `20261122-894897e-nvhpc` (zero tolerance), gnu and nvhpc CPU
-regressions vs their baselines, and the xdsl-ccpp examples (ctest).
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
+Still pending: the xdsl-ccpp examples (ctest), for the constituent default fill.

@@ -2529,7 +2529,7 @@ Supporting items (not tracked elsewhere):
 - `gpu-cam4-unused-device-args` — **Resolved (2026-11-21)** -- CHANGELOG.md L16629, L16750.
 - `gpu-cam4-host-uses-in-device-schemes` — **Resolved (2026-11-24)** -- CHANGELOG.md L17099 (last piece; earlier L16727, L16704, L16629).
 - **ID: `odv-col-aod-device-write`. Resolved (2026-11-24)** -- CHANGELOG.md L17052.
-- `tracer-data-device-interpolation` — **Resolved (2026-11-24, `zi` fix; device interpolation deferred by the user)** -- CHANGELOG.md L17074.
+- `tracer-data-device-interpolation` — **Resolved (2026-11-24, `zi` fix; device interpolation deferred by the user)** -- CHANGELOG.md L17074. Reconfirmed 2026-11-28: revisit with `resident-physics-state` groups C/F once the dycore runs on the GPU (plan `CAM-SIMA.xdsl-ccpp/tracer_data_device_plan.md`).
 - `gpu-cam4-host-scheme-syncs` — **Resolved (2026-11-21)** -- CHANGELOG.md L16704, L16750.
 - `gpu-run-local-suite-owned-alloc` — **RRTMGP's per-call scratch arrays
   are allocated and created on the device every step.** Added 2026-11-20
@@ -2838,6 +2838,11 @@ Supporting items (not tracked elsewhere):
   own boundaries (d_p/p_d coupling, import/export, restart, snapshot
   read/check); host `memory_space = device` makes the cap emit `present` only,
   with no per-step enter/exit and no constituent step syncs.
+  Status 2026-11-28: all planned items done (groups A, B, D, E; minor items
+  1-3; item 4 host statics, xdsl145gpu). Deferred until the dycore runs on
+  the GPU: groups C (dycore state), F (constituents) and item 5
+  (`tracer-data-device-interpolation`). Left: the one perf run measuring the
+  saving against perf26.
 - `capgen-free-build` — **xdsl_ccpp CAM-SIMA builds use no part of
   ccpp_framework.** Added 2026-11-25. User: xdsl_ccpp must be "a complete drop
   in replacement for the existing capgen ... no lingering capgen
