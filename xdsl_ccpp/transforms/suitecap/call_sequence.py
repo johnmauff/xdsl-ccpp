@@ -29,6 +29,7 @@ from xdsl_ccpp.dialects.ccpp_utils import (
 )
 from xdsl_ccpp.transforms.util.cap_shared import (
     _iter_schemes,
+    _scheme_intent,
 )
 from xdsl_ccpp.transforms.util.ccpp_descriptors import (
     XMLSubcycle,
@@ -289,7 +290,10 @@ class CallSequenceMixin:
             """
             if _std_key(arg) not in divergent_std_keys:
                 return val
-            intent = arg.getAttr("intent") if arg.hasAttr("intent") else "in"
+            # The scheme's own intent: the suite cap merges intents across
+            # schemes into the first scheme's argument (phase_functions.py),
+            # which would write an intent(in) argument back.
+            intent = _scheme_intent(arg) or "in"
             chain: list = []  # (kind/unit/flip, result_ssa, source_ssa, param)
             cur = val
             if arg.hasAttr("model_var_kind_mismatch") and arg.getAttr("type") != "character":

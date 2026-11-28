@@ -4,15 +4,27 @@ from xdsl.context import Context
 from xdsl.dialects import builtin, func
 from xdsl.passes import ModulePass
 from xdsl.rewriter import InsertPoint, Rewriter
+from xdsl.ir import BlockArgument
 from xdsl.utils.hints import isa
 
 from xdsl_ccpp.dialects.ccpp import ArgOwnershipKind
 from xdsl_ccpp.dialects.ccpp_utils import (
     AccDataBeginOp,
     AccDataEndOp,
+    AccEnterDataOp,
+    AccExitDataOp,
+    AccKernelsOp,
     KeywordCallOp,
     OmpTargetDataBeginOp,
     OmpTargetDataEndOp,
+    OmpTargetEnterDataOp,
+    OmpTargetExitDataOp,
+    OmpTargetOp,
+    SafeDeallocOp,
+    UnitAssignOp,
+    UnitConvertOp,
+    UnitWriteBackOp,
+    ValueExprOp,
 )
 from xdsl_ccpp.transforms.util.cap_shared import (
     directive_op,
@@ -740,6 +752,121 @@ class GPUDataPass(ModulePass):
                 host_current_at_entry=frozenset(("host", v) for v in readonly_vars),
             )
             self._emit_present_regions(present_by_call)
+
+        # --- unit conversions of device-resident args: on the device,
+        # directly at the call (after the syncs emitted before it) ---
+        self._device_unit_conversions(calls, meta_data)
+
+    def _device_unit_conversions(self, calls, meta_data):
+        """Move the unit conversion of each device-resident scheme argument
+        to the device (BACKLOG gpu-conversion-residency).
+
+        The suite cap converts on the host (UnitConvertOp: allocate the
+        temporary, assign source <conversion>; UnitWriteBackOp after the call
+        for intent inout/out). For a scheme argument declared
+        memory_space = device, whose source the cap keeps on the device,
+        that would hand the scheme a host-only temporary. Rewritten, around
+        the call:
+
+            allocate(tmp(...))                      ! UnitConvertOp, alloc only
+            !$acc enter data create(tmp)
+            !$acc kernels present(src, tmp)         ! not for intent(out)
+            tmp = src <conversion>
+            !$acc end kernels
+            call scheme(..., arg=tmp, ...)
+            !$acc kernels present(tmp, src)         ! intent inout/out only
+            src = tmp <inverse>
+            !$acc end kernels
+            !$acc exit data delete(tmp)
+            if (allocated(tmp)) deallocate(tmp)     ! intent inout/out only
+
+        The directives sit directly at the call, after the update
+        directives emitted before it, so the conversion reads a current
+        device copy. Only array arguments whose source is the suite
+        function's own dummy argument, and that are not optional, are moved;
+        others keep the host conversion."""
+        for if_op, scheme_name, table_name in calls:
+            call_op = self._find_call_in_if(if_op)
+            if not isa(call_op, KeywordCallOp):
+                continue
+            device_args = self._get_device_args(scheme_name, table_name, meta_data)
+            if not device_args:
+                continue
+            table = meta_data[scheme_name].arg_tables[table_name]
+            optional = {
+                a.name for a in table.getFunctionArguments() if a.hasAttr("optional")
+            }
+            body_ops = list(if_op.true_region.blocks[0].ops)
+            names = [n.data for n in call_op.operand_names.data]
+            for name, operand in zip(names, call_op.args):
+                if name not in device_args or name in optional:
+                    continue
+                conv = operand.owner
+                if isa(conv, builtin.UnrealizedConversionCastOp):
+                    conv = conv.operands[0].owner
+                if not isa(conv, UnitConvertOp) or conv.parent_op() is not if_op:
+                    continue
+                src = conv.source
+                tmp = conv.res
+                if not self._ftn_is_array(tmp.type) or not isa(src, BlockArgument):
+                    continue
+                self._move_unit_conversion(conv, call_op, body_ops)
+
+    @staticmethod
+    def _ftn_is_array(type_attr):
+        """True for an array-shaped (memref with a dynamic dimension) value."""
+        return isa(type_attr, builtin.MemRefType) and any(
+            d == builtin.DYNAMIC_INDEX for d in type_attr.get_shape()
+        )
+
+    def _move_unit_conversion(self, conv, call_op, body_ops):
+        """Rewrite one UnitConvertOp (and its UnitWriteBackOp, if any) to
+        run on the device; see _device_unit_conversions."""
+        src, tmp = conv.source, conv.res
+        conversion = (
+            (conv.operation.data, conv.factor.data) if conv.operation is not None else None
+        )
+        alloc = UnitConvertOp(src, tmp.type)
+        alloc.res.name_hint = tmp.name_hint
+        Rewriter.replace_op(conv, alloc)
+        tmp = alloc.res
+        before = [directive_op(
+            self.directive,
+            AccEnterDataOp, {"create": [tmp]},
+            OmpTargetEnterDataOp, {"alloc": [tmp]},
+        )]
+        if conversion is not None:
+            assign = UnitAssignOp(tmp, src, *conversion)
+            before.append(self._device_region([assign], [src, tmp]))
+        Rewriter.insert_op(before, InsertPoint.before(call_op))
+        write_back = next(
+            (o for o in body_ops
+             if isa(o, UnitWriteBackOp) and o.conv_result is tmp),
+            None,
+        )
+        after = []
+        if write_back is not None:
+            dest = write_back.original_dest
+            assign = UnitAssignOp(
+                dest, tmp, write_back.operation.data, write_back.factor.data
+            )
+            after.append(self._device_region([assign], [tmp, dest]))
+        after.append(directive_op(
+            self.directive,
+            AccExitDataOp, {"delete": [tmp]},
+            OmpTargetExitDataOp, {"release": [tmp]},
+        ))
+        if write_back is not None:
+            after.append(SafeDeallocOp(target_op=ValueExprOp(tmp)))
+            Rewriter.erase_op(write_back)
+        Rewriter.insert_op(after, InsertPoint.after(call_op))
+
+    def _device_region(self, body_ops, present):
+        """A device compute region around body_ops: acc kernels (asserting
+        present) or omp target."""
+        if self.directive == "omp":
+            return OmpTargetOp(body_ops)
+        return AccKernelsOp(body_ops, present=present)
 
     def apply(self, ctx: Context, op: builtin.ModuleOp) -> None:
         ccpp_mod = find_ccpp_module(op.body.block.ops)

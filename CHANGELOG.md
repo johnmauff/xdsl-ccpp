@@ -17333,3 +17333,43 @@ in any cap; `ccpp_datatable.xml` differs only in file paths.
 Verification: xdsl143gpu, full nvhpc `aux_sima_gpu` vs `20261122-894897e-nvhpc`
 (zero tolerance): 35 tests, 34 pass, 1 known failure (`F2000_C7`, upstream missing
 PUMAS inputs), 0 FAIL.
+
+## `gpu-conversion-residency`: per-call unit conversions on the device (2026-11-28)
+
+`resident-physics-state` item 3. The cam4 suite cap converted `dpdry` (Pa ->
+hPa) for `zm_conv_convtran` on the host into `dpdry_unit_conv`, with no
+directive; the scheme's `copyin` then uploaded the temporary every call
+(~18 MB/day, inferred). `dpdry` (`phys_state%pdeldry`) is already on the
+device there.
+
+- New ops (`ccpp_utils`): `AccKernelsOp` (`!$acc kernels present(...)`,
+  directive lines under `USE_GPU`, body in every build), `OmpTargetOp`
+  (`!$omp target`, unguarded like the other OpenMP ops; not work-shared),
+  `UnitAssignOp` (`dest = source <op> factor`, no allocation); printer cases
+  in `print_ftn.py`.
+- `GPUDataPass._device_unit_conversions` (after the present regions): for
+  each scheme call, a non-optional array argument with `memory_space =
+  device` whose value is a per-call `UnitConvertOp` of a suite dummy gets an
+  alloc-only `UnitConvertOp`, `enter data create` (OpenMP `map(alloc:)`), the
+  conversion as a `UnitAssignOp` in a device region, the call, the
+  write-back in a device region (inout/out), `exit data delete` (`release`)
+  and a safe deallocate. Inserted at the call, after its syncs, inside the
+  error guard. Suite-boundary conversions, kind casts and vertical flips
+  stay on the host (BACKLOG `gpu-conversion-residency`).
+- Fix (`suitecap/call_sequence.py`): per-call marshaling read the merged
+  intent, which the suite cap writes into the first scheme's argument
+  ("in" + "inout" -> "inout"), so an intent(in) call that came first got a
+  write-back (`p = p_unit_conv * 100.0_kind_phys`: a round trip that can
+  change bits, CPU builds too). It now reads the declared intent
+  (`_scheme_intent`). No CAM-SIMA cap had this.
+- Tests: `tests/unit/test_gpu_device_unit_conversion.py` (acc and omp:
+  intent in on the device with no write-back, inout written back on the
+  device, host scheme keeps the host conversion). 1592 unit tests pass.
+
+cap_oracle diff vs HEAD (d5276fb), the 35 xdsl143gpu cases and the cam4 CPU
+configuration: only `cam4_cap.F90` of the GPU cam4 cases changes (12 lines:
+the `dpdry_unit_conv` create, kernels region and delete); every other
+configuration IDENTICAL.
+
+Verification: xdsl144gpu, 7 cam4 nvhpc GPU tests (SE and MPAS, QPC4 and F compsets, debug
+and production) all PASS, bit-for-bit against the CPU baseline `20261122-894897e-nvhpc`.

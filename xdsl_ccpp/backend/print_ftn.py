@@ -26,6 +26,8 @@ from xdsl_ccpp.dialects.ccpp_utils import AccDataEndOp as CCPPAccDataEndOp
 from xdsl_ccpp.dialects.ccpp_utils import AccEnterDataOp as CCPPAccEnterDataOp
 from xdsl_ccpp.dialects.ccpp_utils import AccExitDataOp as CCPPAccExitDataOp
 from xdsl_ccpp.dialects.ccpp_utils import AccParallelOp as CCPPAccParallelOp
+from xdsl_ccpp.dialects.ccpp_utils import AccKernelsOp as CCPPAccKernelsOp
+from xdsl_ccpp.dialects.ccpp_utils import OmpTargetOp as CCPPOmpTargetOp
 from xdsl_ccpp.dialects.ccpp_utils import AccUpdateDeviceOp as CCPPAccUpdateDeviceOp
 from xdsl_ccpp.dialects.ccpp_utils import AccUpdateSelfOp as CCPPAccUpdateSelfOp
 from xdsl_ccpp.dialects.ccpp_utils import ActiveCheckOp as CCPPActiveCheckOp
@@ -109,6 +111,7 @@ from xdsl_ccpp.dialects.ccpp_utils import SubcycleLoopOp as CCPPSubcycleLoopOp
 from xdsl_ccpp.dialects.ccpp_utils import TrimOp as CCPPTrimOp
 from xdsl_ccpp.dialects.ccpp_utils import UnitConvertOp as CCPPUnitConvertOp
 from xdsl_ccpp.dialects.ccpp_utils import UnitWriteBackOp as CCPPUnitWriteBackOp
+from xdsl_ccpp.dialects.ccpp_utils import UnitAssignOp as CCPPUnitAssignOp
 from xdsl_ccpp.dialects.ccpp_utils import VerticalFlipOp as CCPPVerticalFlipOp
 from xdsl_ccpp.dialects.ccpp_utils import (
     VerticalFlipWriteBackOp as CCPPVerticalFlipWriteBackOp,
@@ -1550,6 +1553,24 @@ class ftnPrintContext:
                     self.print("!$acc parallel")
                 self.print_block(op.body.block)
                 self.print("!$acc end parallel")
+            case CCPPAccKernelsOp():
+                # Directive lines GPU-build only; the body runs in every build.
+                present_names = [self._get_variable_name_for(v) for v in op.present_arrays]
+                self.print(f"#ifdef {_GPU_BUILD_MACRO}", use_prefix=False)
+                if present_names:
+                    self._emit_acc_directive("kernels", [("present", present_names)])
+                else:
+                    self.print("!$acc kernels")
+                self.print("#endif", use_prefix=False)
+                self.print_block(op.body.block)
+                self.print(f"#ifdef {_GPU_BUILD_MACRO}", use_prefix=False)
+                self.print("!$acc end kernels")
+                self.print("#endif", use_prefix=False)
+            case CCPPOmpTargetOp():
+                # Unguarded, like the other OpenMP directives.
+                self.print("!$omp target")
+                self.print_block(op.body.block)
+                self.print("!$omp end target")
             case CCPPAccUpdateSelfOp():
                 var_names = [self._get_variable_name_for(v) for v in op.arrays]
                 self._emit_acc_directive("update", [("self", var_names)])
@@ -1673,6 +1694,12 @@ class ftnPrintContext:
                     assign_expr=f"{dest_name} = {conv_name} {to_expr}",
                     has_dims=bool(dim_suffix),
                 )
+            case CCPPUnitAssignOp():
+                # dest = source <conversion>, no allocation (see UnitAssignOp).
+                dest_name = self._get_variable_name_for(op.dest)
+                src_name = self._get_variable_name_for(op.source)
+                to_expr = self._unit_conversion_text(op, self._elem_kind_name(op.dest.type))
+                self.print(f"{dest_name} = {src_name} {to_expr}")
             case CCPPVerticalFlipOp():
                 # Local-copy vertical flip: reverse an array section along the
                 # vertical dimension into a local temp; the host's array is

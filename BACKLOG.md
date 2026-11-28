@@ -59,7 +59,7 @@ measured data, and will drift as items are reassessed.
 | `package-shared-state-per-suite` | <1 day (narrow the warning in `package_scope.py`, note at `--verbose 2` otherwise, a unit test) | XS |
 | `cam-autogen-repeat-generation` | <1 day (fix and regression test done locally; open the upstream PR) | XS |
 | `gpu-ci` | 10-20 days engineering (once a GPU runner is chosen -- the infrastructure decision itself is unquantifiable) | M-L |
-| `gpu-conversion-residency` | 2-5 days (after `xdsl-upgrade`) | S-M |
+| `gpu-conversion-residency` | 2-3 days (remaining: suite-boundary unit conversions with their syncs, kind casts, vertical flips; no CAM-SIMA suite needs them yet) | S |
 | `xdsl-upgrade` | 2-5 days, depending on API changes | S-M |
 | `constituent-group-entry-host-current` | 1-2 days (flag through `emit_coalesced_updates` and its callers, set by gpu_data_pass from the host cap's group syncs; tests; cap_oracle; GPU regression) | XS |
 | `constituent-residency-across-groups` | 2-4 days (audit of the host code between groups; span-based enter/exit in the host cap; tests; cap_oracle; GPU regression; perf run) | S |
@@ -2018,6 +2018,20 @@ nothing in CI ever executes generated OpenACC: the gnu/intel jobs ignore
   directive) works only because the scheme's clause is present-or-copy
   (`copyin`) and `dpdry` is read-only on the device. Latent risk if the clause
   becomes `present`.
+  Update 2026-11-28: per-call unit conversions done (CHANGELOG
+  "gpu-conversion-residency: per-call unit conversions on the device"):
+  `GPUDataPass` creates the temporary on the device and converts (and writes
+  back) in an `acc kernels` / `omp target` region at the call, with local ops,
+  not xDSL's `acc` dialect (`xdsl-upgrade` not needed). cam4's `dpdry` no
+  longer goes through the host. Remaining, none used by a CAM-SIMA suite:
+  (1) a conversion every scheme shares is done once at the suite-function
+  boundary on the host, and the GPU syncs then target the suite dummy, not
+  the temporary the schemes see -- with mixed host/device schemes a host
+  scheme reads a stale temporary; fix by marshaling per call when a device
+  scheme uses the standard name, or by moving the syncs to the temporary
+  (per-call changes CPU answers for inout args: a round trip per call);
+  (2) kind casts (`KindCastOp`) and vertical flips (`VerticalFlipOp`) of
+  device args still run on the host.
 - `xdsl-upgrade` — **Move the xDSL pin from 0.56.1 to 0.74.0**
   (`pyproject.toml`). 0.64.0+ ships a full port of MLIR's OpenACC dialect
   (`acc.parallel`/`kernels`/`loop`, `acc.data`/`enter_data`/`exit_data`/
