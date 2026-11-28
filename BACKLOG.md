@@ -85,7 +85,7 @@ measured data, and will drift as items are reassessed.
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
 | `gwd-orographic-kernel-stack` | 1-3 days (find what in `gw_drag_prof_column`'s call chain needs per-thread stack -- callee automatic arrays or spills, `-Minfo`/PTX local-memory per function; restructure; capture replay CPU+GPU; GPU regression; perf `nsys_mem` to confirm the reservation drops) | S |
-| `capgen-free-build` | 1.5-2 days (remaining: Fortran runtime sources ~0.5, import guard + test ~0.5, generated-output identity on all case configurations ~0.5-1; then gnu/nvhpc CPU + nvhpc GPU regressions) | S-M |
+| `capgen-free-build` | 1-1.5 days (remaining: Fortran runtime sources ~0.5, generated-output identity on all case configurations ~0.5-1; then gnu/nvhpc CPU + nvhpc GPU regressions) | S-M |
 | `host-caller-device-callee-audit` | 1-2 days (read every direct call from a host scheme to a GPU-ported scheme -- rk_stratiform -> compute_cloud_fraction, clubb -> hb_pbl_dependent_coefficients, kessler driver -- and check each argument the caller changes on the host; fix as in bretherton_park_diff; GPU tests of the affected suites) | XS |
 | `gpu-port-bretherton-park` | ~8-12 days (like `zm_convr`): `caleddy` + helpers as per-column routine-seq code with per-column work arrays (bulk), `trbintd` and driver loops, device-to-device calls into the ported diffusion solver; replays (`capture_uw_vdiff`), uw_vdiff GPU subset. replay c13a; CAM5 / vdiff_bretherton_park only (re-sized 2026-11-20, was 10-20 days L) | M |
 | `cloud-sedimentation-cfint2-error-column` | <1 day if revisited (store the first failing level per column on the device, pick on the host; rk_stratiform replays CPU+GPU); only if the old message matters | XS |
@@ -2883,14 +2883,13 @@ Supporting items (not tracked elsewhere):
     only the capgen metadata reader imports ccpp_framework, on first use.
   - `cime_config/cam_autogen.py`: scheme discovery and the datatable report
     done (steps C, D, 2026-11-28: `py_api.metadata_table_names`,
-    `py_api.datatable_report`); left: its module-level ccpp_framework imports
-    (step F guard) and `--framework-src-dir ccpp_framework/src` (use the bundled
+    `py_api.datatable_report`) and its ccpp_framework imports capgen-only
+    (step F); left: `--framework-src-dir ccpp_framework/src` (use the bundled
     `xdsl_ccpp/framework_src` copies; check they match the pinned ones first;
     see `framework-src-resolution-unify`).
   - Generic helpers: done (step A, CHANGELOG `capgen-free-build` step A,
     2026-11-28).
-  - Guard: xdsl_ccpp builds don't add `ccpp_framework/scripts` to the import
-    path, so a leftover import fails; unit test. Capgen builds keep their path.
+  - Guard: done (step F, 2026-11-28; CAM-SIMA `test_capgen_free_guard.py`).
   Verify: CAM-SIMA Python tests; old-vs-new identity of every generated file
   (registry, init/restart writers, namelist readers, caps) on all distinct case
   configurations; gnu + nvhpc CPU and nvhpc GPU regressions.

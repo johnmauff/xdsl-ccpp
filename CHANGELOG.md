@@ -17502,3 +17502,35 @@ identical (up to 7 utility files, 74 dependencies).
 Verification: pending -- next nvhpc GPU regression. Left in an xdsl_ccpp
 build: `cam_autogen`'s module-level ccpp_framework imports (step F) and
 `--framework-src-dir` (step E).
+
+## `capgen-free-build` step F: ccpp_framework imports capgen-only, with a guard test (2026-11-28)
+
+CAM-SIMA only. `cam_autogen.py` no longer imports ccpp_framework (nor
+`resolved_var_capgen`, which does) at module level and no longer puts
+`ccpp_framework/scripts` on `sys.path`: `_capgen_framework()` imports
+`ccpp_capgen`, `framework_env`, `metadata_table`, `ccpp_datafile` and
+`resolved_var_capgen` on first use, and module-level wrappers (`capgen`,
+`CCPPFrameworkEnv`, `find_scheme_names`, `DatatableReport`,
+`datatable_report`) call through it, so call sites and the existing mocks
+in `test_cam_autogen` are unchanged; only capgen builds call them.
+`gen_namelist_files` moved out of the old `try:` block (it is CAM-SIMA's).
+
+New `test/unit/python/test_capgen_free_guard.py`:
+- static: no module on the xdsl_ccpp path (cam_autogen, create_readnl_files,
+  hist_config, cam_build_cache, generate_registry_data, write_init_files,
+  write_restart_physics, the host_meta and resolved_var adapters) imports a
+  ccpp_framework module at module level (names taken from
+  `ccpp_framework/scripts`);
+- runtime: a fresh interpreter in which every ccpp_framework import raises
+  runs the registry generator (xdsl_ccpp reader), scheme discovery
+  (`py_api.metadata_table_names`) and the namelist generator, then finds no
+  ccpp_framework module loaded and none on `sys.path`.
+Sensitivity: on HEAD's `cam_autogen.py` the static check flags its five
+module-level imports; a capgen-only call added to the runtime script fails it
+("xdsl_ccpp build imported ccpp_framework: ccpp_capgen").
+
+Checks: CAM-SIMA Python tests 225 pass, 2 skipped (step A). The capgen path
+still loads all five modules through the wrappers.
+
+Verification: pending -- next nvhpc GPU regression. Left in an xdsl_ccpp
+build: `--framework-src-dir ccpp_framework/src` (step E).
