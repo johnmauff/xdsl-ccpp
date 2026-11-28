@@ -1347,6 +1347,47 @@ def ccpp_ddt_from_meta(filename: str) -> TableDescriptor:
 
 
 # ---------------------------------------------------------------------------
+# Scheme discovery and datatable queries (for a host's own build scripts)
+# ---------------------------------------------------------------------------
+
+
+def metadata_table_names(path: str) -> list[str]:
+    """Names of every ``[ccpp-table-properties]`` table in a ``.meta`` file,
+    in file order, whatever their type (scheme, ddt, module, host).
+
+    For a host's scheme discovery (e.g. CAM-SIMA mapping scheme names to
+    their ``.meta``/Fortran/namelist files): same answer as capgen's
+    ``metadata_table.find_scheme_names``, which also returns every table.
+
+    Raises:
+        CcppInputError: malformed file, or a table without ``name``; the
+            message starts with ``file:line``.
+    """
+    from xdsl_ccpp.frontend.ccpp_xml import parse_meta_file
+    from xdsl_ccpp.util.errors import CcppInputError
+
+    names = []
+    for meta in parse_meta_file(path, is_scheme=True):
+        props = meta.table_properties
+        if not props.hasAttr("name"):
+            raise CcppInputError(
+                f"{path}:{props.line_no}: [ccpp-table-properties] has no 'name'"
+            )
+        names.append(props.getAttr("name"))
+    return names
+
+
+def datatable_report(path: str, item: str) -> list[str]:
+    """One item of the datatable xdsl_ccpp wrote (``--emit-datatable``):
+    ``utility_files`` (framework and utility sources to compile with the
+    caps, in order) or ``dependencies`` (the schemes' dependency files,
+    sorted). See `xdsl_ccpp.tools.ccpp_datatable.read_datatable_report`."""
+    from xdsl_ccpp.tools.ccpp_datatable import read_datatable_report
+
+    return read_datatable_report(path, item)
+
+
+# ---------------------------------------------------------------------------
 # Host metadata as plain records (for a host's own build scripts)
 # ---------------------------------------------------------------------------
 

@@ -17458,10 +17458,13 @@ exports the names `parse_tools`/`fortran_tools` export from them.
   same rewired modules. Tests updated: `test_build_cache`,
   `test_create_readnl_files` (`assertRaises` class), `test_registry`
   (logger, class).
-- Checks: CAM-SIMA Python tests 223 pass. The 2 failures
-  (`RegistryTest::test_good_complete_registry`, `test_missing_use_statement`)
-  are not step A: the capgen reader rejects item 4's `memory_space` marks in
-  `physics_grid.meta` (capgen builds of this branch; open decision). Identity,
+- Checks: CAM-SIMA Python tests 223 pass, 2 skipped: the capgen versions of
+  `test_good_complete_registry` and `test_missing_use_statement`
+  (`@skip_with_capgen`; their xdsl_ccpp versions run). Not step A: capgen
+  rejects the `memory_space` marks in CAM-SIMA's host metadata (item 4,
+  group A registry). User, 2026-11-28: capgen builds are unsupported on
+  this branch until the physics state is device resident and the marks can
+  be moved out of the metadata. Identity,
   generation only: HEAD's Python vs the working tree's, registry on SE, MPAS,
   none (xdsl_ccpp reader) and the namelist readers of all 42 scheme namelist
   XMLs: 94 files IDENTICAL. An xdsl_ccpp registry generation with the six
@@ -17471,3 +17474,31 @@ exports the names `parse_tools`/`fortran_tools` export from them.
 Verification: pending -- next nvhpc GPU regression (output identical by the
 check above). Remaining ccpp_framework uses in an xdsl_ccpp build:
 `cam_autogen.py` (steps C, D, E, F).
+
+## `capgen-free-build` steps C, D: scheme discovery and datatable report from xdsl_ccpp (2026-11-28)
+
+- `py_api.metadata_table_names(path)`: names of every table in a `.meta`, in
+  file order, any type (as capgen's `find_scheme_names`, whose every-table
+  answer decides CAM-SIMA's "XML associated with more than one scheme"
+  error); a missing `name` is a `CcppInputError` with `file:line`.
+- `py_api.datatable_report(path, item)` over
+  `tools/ccpp_datatable.read_datatable_report`, next to the writer:
+  `utility_files` (`ccpp_files/utilities`, file order) and `dependencies`
+  (sorted, unique), as `ccpp_datafile.datatable_report` answers them; the
+  datatable layout stays xdsl_ccpp's own.
+- CAM-SIMA (separate commit): `cam_autogen.generate_physics_suites` uses
+  them for `CCPP_GENERATOR=xdsl_ccpp` through `_xdsl_ccpp_py_api` (the
+  shared in-process import); capgen builds keep `find_scheme_names` and
+  `ccpp_datafile`.
+- Tests: `tests/unit/test_host_build_queries.py`; 1611 unit tests pass;
+  CAM-SIMA Python tests 223 pass, 2 skipped (step A).
+
+Identity (generation only): both finders over every `.meta` in
+`ncar_ccpp/schemes` + `test/test_schemes` (206 files): per-file names
+identical, `_find_metadata_files` scheme -> files map identical (291
+schemes). Both reports on the 35 xdsl145gpu datatables, both items:
+identical (up to 7 utility files, 74 dependencies).
+
+Verification: pending -- next nvhpc GPU regression. Left in an xdsl_ccpp
+build: `cam_autogen`'s module-level ccpp_framework imports (step F) and
+`--framework-src-dir` (step E).

@@ -480,6 +480,42 @@ def build_datatable_from_module(
     return root
 
 
+#: Items `read_datatable_report` answers (the names capgen's `datatable_report`
+#: uses for them).
+DATATABLE_REPORT_ITEMS = ("utility_files", "dependencies")
+
+
+def read_datatable_report(path: str, item: str) -> list[str]:
+    """Read one item of a datatable written by `write_datatable`.
+
+    - ``utility_files``: the framework and utility Fortran sources a host
+      must compile with the caps (``ccpp_files/utilities``), in file order.
+    - ``dependencies``: the schemes' dependency files (``dependencies``),
+      sorted, each once.
+
+    Same answers as capgen's ``ccpp_datafile.datatable_report`` gives for
+    these items on this file; a host's build scripts use this instead, so
+    the file's layout stays xdsl_ccpp's own.
+    """
+    from xdsl_ccpp.util.errors import CcppInputError
+
+    if item not in DATATABLE_REPORT_ITEMS:
+        raise CcppInputError(
+            f"datatable report: unknown item '{item}' "
+            f"(expected one of {', '.join(DATATABLE_REPORT_ITEMS)})"
+        )
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as exc:
+        raise CcppInputError(f"{path}: cannot read datatable: {exc}") from None
+    section = "ccpp_files/utilities" if item == "utility_files" else "dependencies"
+    el = root.find(section)
+    if el is None:
+        raise CcppInputError(f"{path}: datatable has no <{section}> element")
+    texts = [child.text.strip() for child in el if child.text and child.text.strip()]
+    return texts if item == "utility_files" else sorted(set(texts))
+
+
 def write_datatable(root_el: ET.Element, output_path: str) -> None:
     """Pretty-print the datatable XML element to *output_path*."""
     raw = ET.tostring(root_el, encoding="unicode")
