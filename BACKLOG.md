@@ -72,7 +72,7 @@ measured data, and will drift as items are reassessed.
 | `zm-convr-init-gathered-outputs` | <1 day plus review (6 lines, regression run) | XS |
 | `wv-sat-goffgratch-point-matches-vector` | ~0.5 day code plus new baselines on every compiler (CPU + GPU regressions) and the atmospheric_physics review; answer-changing, its own PR | XS |
 | `gpu-port-gw-orographic` | cam4 done (CHANGELOG.md L16284); cam7 sources left: 8-15 days (four schemes as column kernels on `gw_drag_prof_column`, their fixer/flux helpers per column, `pint` interfaces, gw_cam7 recapture + replays CPU+GPU, gw_cam7 GPU FPHYStest) | M |
-| `gpu-kernel-launch-reduction` | qsat, tropopause, hack and RTE checks done; left: kernel merging within schemes (deferred by the user until the next nsys trace shows which schemes are launch-bound; ~2-3 days for compute_cloud_fraction / hb exchange / gas-optics pre / rrtmgp_inputs / ZM, est. ~0.1 s/day) | XS-S |
+| `gpu-kernel-launch-reduction` | qsat, tropopause, hack and RTE checks done; left (perf29, 2026-11-28): design (`gpu_launch_overhead_design.md`) then per-scheme `async` + one wait (~0.5 day/scheme), persistent temporaries, kernel merging (~2-3 days for compute_cloud_fraction / ZM / hb exchange / gas-optics pre / rrtmgp_inputs); est. clean saving ~0.5-1 s/day of ~1.9 s overhead | S |
 | `gpu-cap-present-regions` | option 3 only (options 1-2 done 2026-11-20): `default(present)` in the ported schemes, scheme by scheme with replays, after residency is guaranteed; not sized | - |
 | `gpu-widen-column-kernels` | 3.5-4.5 days in three pieces, each bit-for-bit and replay-checked: `qneg` collapse(3) + atomic stats (0.5), `diffuse_tracers` columns x constituents (1), McICA KISS jump-ahead (2-3, exhaustive integer unit test first); est. ~0.23 s/day of rank-0 kernel time | S |
 | `gpu-async-queues` | idea, not planned: first an nsys gap analysis (idle GPU time inside vs between scheme data regions, scheme entry-region enter/wait/exit counts), ~0.5 day; the work itself depends on option 3 of `gpu-cap-present-regions` | - |
@@ -81,7 +81,6 @@ measured data, and will drift as items are reassessed.
 | `gpu-history-accumulate` | stages 1-2 done and verified (CHANGELOG.md L16939), RRTMGP diagnostics done (L16997); left: commits, full `aux_sima_gpu`, upstream PRs | XS |
 | `device-capable-host-routines` | 1-2 days (host-supplied list of device-capable routines as a neutral input; classify dummies passed unmodified only to them as `device_capable`; unit tests; cap_oracle on every diagnostics scheme) | XS |
 | `gpu-dycore-boundary-residency` | deferred until the dycore runs on the GPU; then ~4-6 days (dycore state, derived state, constituents whole-run resident, boundary syncs gone; tracer-data interpolation on the device) | M |
-| `gpu-scheme-launch-overhead` | design first (~1 day: per-scheme kernel launch and sync counts from perf29's nsys); then per scheme, ~0.5-1 day each (fuse kernels, drop per-call waits/updates) | S-M |
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
 | `gwd-orographic-kernel-stack` | 1-3 days (find what in `gw_drag_prof_column`'s call chain needs per-thread stack -- callee automatic arrays or spills, `-Minfo`/PTX local-memory per function; restructure; capture replay CPU+GPU; GPU regression; perf `nsys_mem` to confirm the reservation drops) | S |
@@ -2485,6 +2484,30 @@ Supporting items (not tracked elsewhere):
   Would allow a per-point, device-resident `cldfrc_ice` branch in
   `compute_cloud_fraction`; no longer needed for the `t` pull, which a
   `.meta` mark removed (CHANGELOG.md L17099).
+  Status 2026-11-28: implemented (atmospheric_physics `xdsl-support` working
+  tree, `to_be_ccppized/wv_sat_methods.F90`, uncommitted) as designed. CAM has
+  no copy of its own: it compiles the same atmos_phys file (CAM cam_development
+  pins atmos_phys0_34_004, which still has the per-point form), so the CAM
+  snapshots the FPHYStest checks use were made with the old per-point
+  expression. Issue draft moved to `CAM-SIMA.xdsl-ccpp/issue_goffgratch_vect_point.md`.
+  Next: CPU regressions with compare= the 20261122 tags and generate= new
+  tags (gnu, intel, nvhpc), then GPU vs the new nvhpc tag. Done first, before
+  `gpu-kernel-launch-reduction` (user, 2026-11-28): the only answer-changing
+  item, so later work verifies bit-for-bit against one new baseline.
+  Snapshot checks (xdsl147g/i, 2026-11-28): ZM on gnu and MCSP on intel (each
+  test on its snapshot's compiler, tolerance 2e-15) now differ from the CAM
+  snapshots, made with the old expression (max 1.4e-9 and 1.7e-6). Both
+  testmods now use `min_difference = 1e-5` (their cross-compiler value) on
+  every compiler, temporarily (user, 2026-11-28). Same cause, also stopping
+  at the check: RK stratiform (gnu and intel, 1.2e-11), UW vertical diffusion
+  (gnu, 2.6e-10), microp_aero BAM (gnu, 5.4e-13): `min_difference = 1e-9`
+  (RK stratiform also `cross_compiler_min_difference = 1e-9`). **Revert all
+  five to 2e-15** (and RK stratiform's cross value) once CAM's snapshots are
+  regenerated with this change; mention it in the atmospheric_physics PR.
+  Rerun the stopped tests with `tests=` into the new tags. Hack (report-only
+  check) now shows 2.9e-4 at one point in step 1: a relative difference in a
+  small temperature tendency where shallow convection's outcome shifted;
+  temperature itself differs by 2.2e-8 relative there.
 - **ID: `capture-gpu-status-own-kernels`. Resolved (2026-11-11)** -- CHANGELOG.md L14950.
 - **ID: `gpu-port-hack-convect-shallow`. Resolved (2026-11-11)** -- CHANGELOG.md L14909.
 - **ID: `gpu-port-zm-convr`. Resolved (2026-11-18)** -- CHANGELOG.md L15944.
@@ -2722,6 +2745,25 @@ Supporting items (not tracked elsewhere):
   (after the qsat change); merging within schemes plausibly ~300. Test:
   replays CPU+GPU per scheme, GPU subset regression vs the CPU baseline,
   nsys perf run for the counts.
+  Update 2026-11-28 (perf29, the "next nsys trace"; after
+  `resident-physics-state`): the GPU schemes spend 89% of their CPU time in
+  the OpenACC/CUDA runtime (3.23 of 3.61 s/day, rank 0) against 1.37 s of
+  kernels. Rank 0, run phase, per day: 27,051 compute constructs (~560/step),
+  25,000 scheme data regions (`create` of per-call temporaries: 51,515
+  present-table inserts, 99 device allocations), 57,681 waits (host 2.59 s:
+  every construct blocks until its kernel ends). Host time 2.60 s compute
+  constructs + 1.34 s scheme data regions (27 us each) + 1.15 s caps (419 us,
+  the transfers of `gpu-dycore-boundary-residency`); overhead over kernel time
+  3.8 s profiled, ~1.9 s clean (perf28 physics 3.31 s mean). Top files by
+  constructs/day: compute_cloud_fraction 1,764 (12 sites),
+  physics_tendency_updaters 1,519, mo_rte_util_array 1,307, zm_convr 1,225
+  (25 sites), tropopause_find 1,182, mo_gas_concentrations 848,
+  diffusion_solver 833. Script: `/glade/work/dennis/cam_sima_perf/perf29_launch_overhead.py`.
+  Scope widens with this: the waits, not the launches, are now most of the
+  host time, so `async` (one queue per scheme call, one `wait` at its end)
+  is in scope; and per-call `create` regions of temporaries. compute_cloud_fraction's
+  per-point `cldfrc_ice` branch waits for `wv-sat-goffgratch-point-matches-vector`.
+  Design: `CAM-SIMA.xdsl-ccpp/gpu_launch_overhead_design.md`.
 - `gpu-port-gw-orographic` — **GPU port of the gravity wave drag schemes.**
   Added 2026-11-05. **cam4 part done 2026-11-19** (`prepare_profiles`,
   `orographic`, shared `gw_drag_prof_column` / `gw_diffusion` column routines,
@@ -2845,15 +2887,6 @@ Supporting items (not tracked elsewhere):
   init, default values in `phys_comp.F90`). Not done meanwhile: within-step
   constituent residency (~0.4-0.5 s/day, would be removed again; user
   2026-11-28).
-- `gpu-scheme-launch-overhead` — **GPU schemes are bound by launch and
-  synchronization, not compute.** Added 2026-11-28 (perf29 nsys, rank 0): 89%
-  of the GPU schemes' CPU time is in the OpenACC/CUDA runtime, against 1.34
-  s/day of kernel time. Design first: per scheme, count kernel launches,
-  implicit waits and `update`/data constructs per call from perf29's sqlite
-  (`/glade/derecho/scratch/dennis/fphys_xdsl_test/SMS_Ld1.mpasa120_mpasa120.QPC4.derecho_nvhpc.cam-perf_analy_ic_cam4_derecho_gpu.perf29/run/nsys_rank0.sqlite`),
-  then fuse kernels and remove per-call syncs in the heaviest schemes.
-  Related: `gpu-async-queues` (idea), `radiation-column-blocking` (same
-  overhead noted for RRTMGP).
 - `capgen-free-build` — **xdsl_ccpp CAM-SIMA builds use no part of
   ccpp_framework.** Added 2026-11-25. User: xdsl_ccpp must be "a complete drop
   in replacement for the existing capgen ... no lingering capgen

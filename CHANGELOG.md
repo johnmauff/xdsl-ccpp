@@ -17649,6 +17649,6 @@ whole-run attempt gave full-model NaNs that FPHYStest missed).
 
 perf29 also found: the GPU schemes spend 89% of their CPU time in the
 OpenACC/CUDA runtime (launch and synchronization) against 1.34 s/day of GPU
-kernels -- BACKLOG `gpu-scheme-launch-overhead`.
+kernels -- BACKLOG `gpu-kernel-launch-reduction` (update 2026-11-28).
 
 Reports: `/glade/work/dennis/cam_sima_perf/perf28.md`, `perf29.md`.
