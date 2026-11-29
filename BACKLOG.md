@@ -70,9 +70,10 @@ measured data, and will drift as items are reassessed.
 | `pumas-proc-rates-allocate-once` | 1-3 days (lazy allocate in the run or an init dimension, `inout` intent, device copies with the allocation, recapture, CPU/GPU replay and PUMAS GPU test) plus ESCOMP/PUMAS review; first a profile showing it matters | XS-S |
 | `pumas-refl-single-division-upstream` | <1 day plus PUMAS review (one-file PR, submodule bump) | XS |
 | `zm-convr-init-gathered-outputs` | <1 day plus review (6 lines, regression run) | XS |
+| `unproduced-suite-variable-error` | ~0.5-1 day (find where an unproduced, unmatched variable is dropped; error + unit test; cap_oracle on all suites must stay identical) | XS |
 | `wv-sat-goffgratch-point-matches-vector` | code done; left: upstream PR (kit ready) and reverting 5 testmod tolerances after CAM regenerates its snapshots | XS |
 | `gpu-port-gw-orographic` | cam4 done (CHANGELOG.md L16284); cam7 sources left: 8-15 days (four schemes as column kernels on `gw_drag_prof_column`, their fixer/flux helpers per column, `pint` interfaces, gw_cam7 recapture + replays CPU+GPU, gw_cam7 GPU FPHYStest) | M |
-| `gpu-kernel-launch-reduction` | qsat, tropopause, hack and RTE checks done; left (perf29, 2026-11-28): design (`gpu_launch_overhead_design.md`) then per-scheme `async` + one wait (~0.5 day/scheme), persistent temporaries, kernel merging (~2-3 days for compute_cloud_fraction / ZM / hb exchange / gas-optics pre / rrtmgp_inputs); est. clean saving ~0.5-1 s/day of ~1.9 s overhead | S |
+| `gpu-kernel-launch-reduction` | async rollout: batches A, B, C (C with a GPU regression) + one perf pair, ~2-3 days; kernel fusion and the ranks-per-GPU experiment deferred until CAM5/CAM7 physics is on the GPU (user, 2026-11-29) | S |
 | `gpu-cap-present-regions` | option 3 only (options 1-2 done 2026-11-20): `default(present)` in the ported schemes, scheme by scheme with replays, after residency is guaranteed; not sized | - |
 | `gpu-widen-column-kernels` | 3.5-4.5 days in three pieces, each bit-for-bit and replay-checked: `qneg` collapse(3) + atomic stats (0.5), `diffuse_tracers` columns x constituents (1), McICA KISS jump-ahead (2-3, exhaustive integer unit test first); est. ~0.23 s/day of rank-0 kernel time | S |
 | `gpu-async-queues` | idea, not planned: first an nsys gap analysis (idle GPU time inside vs between scheme data regions, scheme entry-region enter/wait/exit counts), ~0.5 day; the work itself depends on option 3 of `gpu-cap-present-regions` | - |
@@ -217,6 +218,7 @@ separately), CHANGELOG.md L5850.
 
 | ID | Item | Notes | Archive |
 |---|---|---|---|
+| `unproduced-suite-variable-error` | A scheme argument with no host match and no intent(out) producer in the suite should stop generation with an error; xdsl_ccpp silently generated a cap that passes undeclared variables | Found 2026-11-29: with the 10 RTE-object arguments of rrtmgp_inputs, rrtmgp_sw_mcica_subcol_gen, rrtmgp_lw_cloud_optics and rrtmgp_pre (`gas_concs_sw`, `atm_optics_lw`, `cloud_sw`, `available_gases`, ...) switched to intent(inout) everywhere (an experiment, reverted), cam4_cap.F90 lost their declarations but still passed them to the schemes (cap_oracle on a cam4 GPU case); generation reported nothing, the Fortran compile would have failed. capgen stops with 'no producer'. Wanted: a CcppInputError naming the variable, its standard name and the first scheme using it (the existing host-match / suite-variable classification, not a new pass); unit test with a two-scheme suite where the first use is inout. | -- |
 | `suite-state-full-match` | Full capgen-v1 `ccpp_suite_state` match (integer-enum allocatable array + dedicated alloc/dealloc subroutines) | L; was deferred until after task #28 — task #28's Stages 1-4 are now done (archive L6148), so this is unblocked | L6148 |
 | `derecho-false-run-pass` | CIME reports `RUN PASS` for CAM runs that aborted; past regression counts were overstated | XS (tooling done; fixed upstream in cime6.6.2; CAM-SIMA #575 to update the pin); found 2026-10-21 (see below) | -- |
 | `nlcomp-multitape-duplicate-namelist` | NLCOMP FAILs on every compare run of `FKESSLER se_cslam_multitape` because CIME's namelist parser rejects the repeated `hist_file_config_nl` group, so real namelist changes in that test go unnoticed | XS; found 2026-11-18 (xdsl98; failing since at least xdsl73gpu) | -- |
@@ -2728,6 +2730,109 @@ Supporting items (not tracked elsewhere):
   per-point `cldfrc_ice` branch is unblocked (`wv-sat-goffgratch-point-matches-vector`
   done 2026-11-28).
   Design: `CAM-SIMA.xdsl-ccpp/gpu_launch_overhead_design.md`.
+  Prototype 2026-11-29: lever 1 (`async` + waits only before host reads and
+  `end data`) in zm_convr and compute_cloud_fraction (atmospheric_physics
+  `xdsl-support`, uncommitted); xdsl149gpu (GPU subset vs
+  20261128-8ee4afa-nvhpc) 9/9 bit-for-bit; perf30 (nsys) for the per-scheme
+  waits and host time vs perf29 (a clean physics timer would not resolve a
+  ~0.15 s/day ceiling). Next (user, 2026-11-29): roll async out in the order
+  below first.
+  Deferred idea (user, 2026-11-29, not now): zm_convr's five host round-trips
+  kept on the device -- `khighest`/`klowest` (cldprp) and `kmin`/`kmax`
+  (closure) reductions dropped for per-column loop bounds (`jb(i)-1 -> lel(i)`,
+  `jb(i)-2 -> lel(i)-1`, `lel(i) -> mx(i)-1`; the bodies already guard exactly
+  those ranges, and per-column bounds avoid out-of-range `k+1` indexing);
+  `ktm`/`kbm` (q1q2_pjr) a device-side global min tested in the next kernel;
+  `lengath` a device count, gathered kernels over `ncol` with `i <= lengath`;
+  `nfail` checked at the end. Integer-only changes: bit-for-bit by
+  construction. Also compute_cloud_fraction kernel fusion (12 constructs ->
+  ~4).
+  Rollout order for lever 1 (async) + fusion after perf30 confirms the
+  prototype (user, 2026-11-29; perf29 profiled host s/day, kernel in brackets):
+  1. RRTMGP interface schemes (atmospheric_physics, not the RTE-RRTMGP
+     library): rrtmgp_inputs 0.13 (0.01), sw+lw mcica_subcol_gen 0.20 (0.21),
+     sw+lw gas_optics_pre 0.12 (0.06), rrtmgp_pre 0.05, rrtmgp_sw_cloud_optics 0.03;
+  2. gravity_wave_drag_orographic 0.20 (0.08);
+  3. prognostic_cloud_water 0.15 (0.06), cloud_particle_sedimentation 0.10
+     (0.03) -- finishes the RK stratiform group with compute_cloud_fraction;
+  4. tropopause_find 0.17 (0.08);
+  5. update_dry_static_energy 0.11 (0.001), check_energy_chng 0.10 (0.03);
+  6. vertical diffusion (diffuse_tracers 0.09 (0.05), diffuse_dry_static_energy 0.04);
+  7. diagnostics schemes as a batch (0.26 group, kernel 0.04).
+  Overhead-only schemes (kernel << host: rrtmgp_inputs, update_dry_static_energy,
+  convert_dry_constituent_tendencies, set_general_conv_fluxes_to_deep, most
+  diagnostics) gain most from async + persistent temporaries or one fused
+  kernel; kernel-heavy ones (ZM, GWD, tropopause, cloud water, mcica) also from
+  host/kernel overlap. ~1.8 s/day profiled in scope. Not here: qneg /
+  geopotential_temp (0.53 / 0.41, mostly boundary copies,
+  `gpu-dycore-boundary-residency`), RTE-RRTMGP library (upstream on hold).
+  Each step: scheme replays CPU+GPU, GPU subset regression vs the CPU baseline.
+  Progress: step 1 done 2026-11-29 (6 RRTMGP interface schemes; replays pass,
+  xdsl150gpu 8/8; rrtmgp_pre has no run-phase constructs). Step 2 + 4 in
+  review: gravity_wave_drag_orographic (4 constructs/call; the `kbot_src` max
+  reduction stays synchronous, so 2 waits per call instead of 4) and
+  tropopause_find (its 6 fused kernels per call queued through a new optional
+  `queued` argument of the public `tropopause_findWithBackup`, which otherwise
+  still waits before returning; 1 wait per call instead of 6). Skipped as
+  single-kernel, kernel-bound schemes (one kernel per call, host time ~ kernel
+  time in perf30; a queue overlaps nothing): prognostic_cloud_water,
+  cloud_particle_sedimentation, check_energy_chng. update_dry_static_energy:
+  one kernel, no temporaries; its cost is real transfers from the dycore's
+  direct call (MPAS dyn_coupling_impl.F90:612, SE dp_coupling.F90:856; ~6
+  transfers/step, 0.09 GB/day perf29), like qneg/geopotential_temp:
+  `gpu-dycore-boundary-residency`, not lever 2.
+  Steps 2 + 4 committed (16dee31, the public tropopause_findWithBackup
+  unchanged: a private find_with_backup takes `queued`). User 2026-11-29:
+  batches may be checked by replays only, a GPU regression every 2-3 batches.
+  Step 6 (vertical diffusion) in review: async in the multi-kernel schemes
+  vertical_diffusion_tendencies, hb_pbl_independent_coefficients,
+  hb_diff_exchange_coefficients, hb_diff_prepare_vertical_diffusion_inputs;
+  the single-kernel ones (solver diffuse_* runs, interstitials) unchanged.
+  Left synchronous: the `pure` vertical_diffusion_interpolate_to_interfaces
+  (7 kernels), wind_damping_rate and diffuse_horizontal_momentum_timestep_init
+  (2 each) -- async/wait in a pure procedure untested with nvfortran;
+  dropping `pure` would be a scheme-interface decision (user).
+  Step 6 replays pass (hb_vdiff CPU+GPU). Convection/RK batch in review:
+  zm_conv_evap (3 kernels), zm_conv_momtran (8; ktm/kbm min stays sync),
+  zm_conv_convtran (1 + one kernel per transported constituent; ktm/kbm sync),
+  hack_convect_shallow (11; its debug_verbose serial/update self blocks wait
+  first), rk_stratiform check_qtlcwat / cloud_fraction_perturbation /
+  prognostic_cloud_water_tendencies (2-4 each). After it: full GPU regression
+  (third batch since xdsl150gpu).
+  For the CAM5/CAM7 GPU ports (user, 2026-11-29; no cam4 effect -- no cam4
+  GPU scheme calls a vector qsat since 2026-11-19): with
+  `wv-sat-goffgratch-point-matches-vector` done, per-point and vector
+  saturation are bit-for-bit, so (1) per-level vector loops become one kernel
+  calling the per-point form, as in cam4: compute_cloud_fraction `cldfrc_ice`,
+  compute_cloud_fraction_two_moment, eddy_diff (UW), nucleate_ice,
+  modal_aero_newnuc, modal_aero_wateruptake; (2) each `wv_saturation` vector
+  routine (`qsat_vect`, `qsat_2D`, `qsat_water_vect`, ...; today a data region
+  plus 2-5 kernels) becomes one kernel over the per-point routines -- covers
+  every remaining caller incl. PUMAS (6 whole-array calls). Verify with the
+  callers' replays, CPU and GPU.
+  Lever 2 (persistent temporaries) dropped 2026-11-29: perf30 data regions that
+  only create/delete temporaries cost 0.14 s/day in all (13.5 us each, 99 real
+  device allocations a day); regions with real transfers 1.80 s/day -- the
+  dycore boundary (`gpu-dycore-boundary-residency`). Design doc updated.
+  **Deferred (user, 2026-11-29): kernel fusion (lever 3) and the ranks-per-GPU
+  experiment below wait until the CAM5/CAM7 physics is on the GPU.** Plan:
+  finish the async rollout (batches A RRTMGP remainder, B small utilities, C
+  diagnostics with a GPU regression), one perf pair (clean + nsys) vs
+  perf28/perf29, then pivot to the CAM5 PRs. Why: cam4 physics is ~4% of the
+  GPU node's run time (MPAS dycore on the CPU cores 92%); the largest physics
+  item left (1.8 s/day of data-region transfers) is the dycore boundary; new
+  CAM5/CAM7 schemes change the kernel mix both studies depend on. New ports
+  use per-scheme async from the start. The post-rollout nsys trace is the
+  starting point when fusion comes back.
+  After the lever-1 rollout (user, 2026-11-29): **ranks per GPU experiment** --
+  GPU perf case (MPAS 120 km) at 6 (today), 4 and 2 ranks per A100, physics
+  time and whole model. Fewer ranks: more columns per kernel and fewer launches
+  per GPU, but less overlap between ranks, and the host work that is left on
+  fewer cores: inside physics only the OpenACC runtime itself plus a small
+  residue (perf29 rank 0: history/PIO, shared library and other ~0.25 of
+  5.06 s/day -- every cam4 scheme's compute is on the GPU); outside it the cap
+  boundary transfers and the MPAS dycore on the node's CPU cores. Not worth running before the rollout: the result
+  moves with the remaining host time per step. Settings only, no code.
 - `gpu-port-gw-orographic` — **GPU port of the gravity wave drag schemes.**
   Added 2026-11-05. **cam4 part done 2026-11-19** (`prepare_profiles`,
   `orographic`, shared `gw_drag_prof_column` / `gw_diffusion` column routines,

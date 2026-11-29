@@ -11,7 +11,7 @@ the host passes the file (--capture-ddt-handlers).
 Registry format, one entry per line, `#` starts a comment:
 
     handler <type> module=<m> type_module=<m> write=<r> read=<r> compare=<r> [dims=<std>,...]
-            [device_enter=<r> device_exit=<r>]
+            [device_enter=<r> device_exit=<r>] [release=<r>]
     source <path>
     driver_source <path>
 
@@ -49,6 +49,19 @@ name the argument (or a component of it), so the scheme finds its data
 present, as in a production run where the data stays on the device
 between schemes; the comparison then checks what the scheme left on the
 device.
+
+Optional:
+
+    release(obj)
+        free obj and its device data (OpenACC/OpenMP exit data), as the
+        host does once a step is done with it. A test driver calls it
+        before each call of a scheme taking obj as intent(out): on entry
+        Fortran deallocates the allocatable components of an intent(out)
+        argument without the type's cleanup, so data the previous replayed
+        call left on the device would stay mapped to freed host memory, and
+        a later allocation at that address is "partially present"
+        (rrtmgp_inputs' gas_concs_sw on one rank). In a production run the
+        host releases the object between steps (rrtmgp_post).
 """
 
 import functools
@@ -58,7 +71,7 @@ from dataclasses import dataclass
 from xdsl_ccpp.util.errors import CcppInputError
 
 _HANDLER_KEYS = ("module", "type_module", "write", "read", "compare")
-_OPTIONAL_KEYS = ("dims", "device_enter", "device_exit")
+_OPTIONAL_KEYS = ("dims", "device_enter", "device_exit", "release")
 
 
 @dataclass(frozen=True)
@@ -74,6 +87,7 @@ class DdtHandler:
     dims: tuple = ()
     device_enter: "str | None" = None
     device_exit: "str | None" = None
+    release: "str | None" = None
 
 
 @dataclass(frozen=True)

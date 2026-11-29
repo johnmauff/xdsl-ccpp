@@ -17692,3 +17692,32 @@ under `/glade/work/dennis/cam_sima_baselines`):
 Upstream: not opened (user, 2026-11-28). PR kit (patch against ESCOMP `main`,
 commit message, issue, PR text, steps):
 `CAM-SIMA.xdsl-ccpp/upstream_prs/goffgratch/`.
+
+## Capture handlers: `release` for intent(out) objects; test_rrtmgp_inputs "partially present" fixed (2026-11-29)
+
+`test_rrtmgp_inputs` (GPU, capture c17a rank 7, call 2) aborted with "variable in
+data clause is partially present: `this%concs(:)`" in RTE's `gas_concs%init`. The
+replay driver calls `rrtmgp_inputs_run` repeatedly without `rrtmgp_post` in
+between. On entry Fortran deallocates the allocatable components of its
+intent(out) RTE objects without RTE's cleanup (nvfortran does not run the
+component finalizer of an intent(out) wrapper, and the optics/source types have
+none), so call 1's device copy of `concs` stayed mapped to freed host memory; a
+later allocation at that address (one rank only) overlapped it. A model run is
+not affected: `rrtmgp_post` releases every object between radiation steps.
+
+- `xdsl_ccpp/util/capture_ddt_handlers.py`: optional handler key `release`;
+  `scheme_io_capture_pass.py` / `capture_driver_ir.py`: for an intent(out)
+  argument of a handled type, the driver calls it before each scheme call,
+  every build. Tests: parser, driver emission (out only, not inout).
+- CAM-SIMA `src/physics/capture/ccpp_capture_rte_objects.F90`: release routines
+  for the 1scl/2str optics, LW sources and gas concentrations (rrtmgp_post's
+  `free_*` steps: delete the device copies, then free); `capture_handlers.txt`
+  names them.
+
+Tried first and reverted: the 10 RTE-object arguments `intent(inout)` in the
+schemes. The generator creates a suite variable at its first intent(out) use, so
+cam4_cap.F90 lost their declarations, silently (`unproduced-suite-variable-error`).
+
+Verification: unit tests 1613 passed; RRTMGP replays CPU and GPU pass, all four
+`test_rrtmgp_inputs` ranks (drivers regenerated from c17a), with the RRTMGP
+interface async edits (`gpu-kernel-launch-reduction` rollout step 1).

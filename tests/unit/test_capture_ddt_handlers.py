@@ -57,6 +57,16 @@ def test_device_routines(tmp_path):
     assert registry.handlers["u"].device_enter is None
 
 
+def test_release_routine(tmp_path):
+    path = _registry(tmp_path, (
+        "handler t module=m type_module=m write=w read=r compare=c release=free\n"
+        "handler u module=m type_module=m write=w read=r compare=c\n"
+    ))
+    registry = parse_ddt_handlers(path)
+    assert registry.handlers["t"].release == "free"
+    assert registry.handlers["u"].release is None
+
+
 def test_no_registry():
     assert parse_ddt_handlers(None) is None
 
