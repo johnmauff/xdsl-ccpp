@@ -1347,6 +1347,171 @@ def ccpp_ddt_from_meta(filename: str) -> TableDescriptor:
 
 
 # ---------------------------------------------------------------------------
+# Scheme discovery and datatable queries (for a host's own build scripts)
+# ---------------------------------------------------------------------------
+
+
+def metadata_table_names(path: str) -> list[str]:
+    """Names of every ``[ccpp-table-properties]`` table in a ``.meta`` file,
+    in file order, whatever their type (scheme, ddt, module, host).
+
+    For a host's scheme discovery (e.g. CAM-SIMA mapping scheme names to
+    their ``.meta``/Fortran/namelist files): same answer as capgen's
+    ``metadata_table.find_scheme_names``, which also returns every table.
+
+    Raises:
+        CcppInputError: malformed file, or a table without ``name``; the
+            message starts with ``file:line``.
+    """
+    from xdsl_ccpp.frontend.ccpp_xml import parse_meta_file
+    from xdsl_ccpp.util.errors import CcppInputError
+
+    names = []
+    for meta in parse_meta_file(path, is_scheme=True):
+        props = meta.table_properties
+        if not props.hasAttr("name"):
+            raise CcppInputError(
+                f"{path}:{props.line_no}: [ccpp-table-properties] has no 'name'"
+            )
+        names.append(props.getAttr("name"))
+    return names
+
+
+def datatable_report(path: str, item: str) -> list[str]:
+    """One item of the datatable xdsl_ccpp wrote (``--emit-datatable``):
+    ``utility_files`` (framework and utility sources to compile with the
+    caps, in order) or ``dependencies`` (the schemes' dependency files,
+    sorted). See `xdsl_ccpp.tools.ccpp_datatable.read_datatable_report`."""
+    from xdsl_ccpp.tools.ccpp_datatable import read_datatable_report
+
+    return read_datatable_report(path, item)
+
+
+# ---------------------------------------------------------------------------
+# Host metadata as plain records (for a host's own build scripts)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class HostVariable:
+    """One variable of a host metadata table, as declared in the ``.meta`` file.
+
+    Names keep the case they are written in. ``dimensions`` are the standard
+    names exactly as listed (``ccpp_constant_one:`` ranges included);
+    ``properties`` holds every property, lowercase keys, raw values, so a
+    reader that needs e.g. ``memory_space`` or ``long_name`` finds it there.
+    """
+
+    local_name: str
+    standard_name: str
+    units: str
+    type: str
+    kind: str | None
+    protected: bool
+    dimensions: list[str]
+    properties: dict[str, str]
+    line: int
+
+
+@dataclass
+class HostTable:
+    """One ``[ccpp-table-properties]`` table of a host ``.meta`` file.
+
+    ``module`` is the table's ``module_name``, else the file's stem (the CCPP
+    rule; e.g. table ``ty_fluxes_broadband_ccpp`` in ``ccpp_fluxes.meta`` is in
+    module ``ccpp_fluxes``). ``variables`` are those of the table's single
+    ``[ccpp-arg-table]``, without CCPP loop variables and constants.
+    """
+
+    name: str
+    type: str
+    module: str
+    variables: list[HostVariable]
+    file: str
+    line: int
+
+
+def read_host_metadata(path: str) -> list[HostTable]:
+    """Read a host ``.meta`` file into plain records, one per table.
+
+    For a host's own build scripts (e.g. CAM-SIMA's registry generator),
+    so they need not parse metadata themselves. Every property the cap
+    generator accepts is accepted here (``memory_space`` included). CCPP loop
+    variables (``horizontal_loop_begin`` ...) and constants
+    (``ccpp_constant_one``) are left out: they are the cap's, not host data.
+
+    Raises:
+        CcppInputError: malformed file, a table without a
+            ``[ccpp-arg-table]``, two arg tables of the same name, or a
+            variable without ``standard_name`` or ``type``; the message starts
+            with ``file:line``.
+    """
+    import os
+
+    from xdsl_ccpp.frontend.ccpp_xml import parse_meta_file
+    from xdsl_ccpp.util.ccpp_conventions import (
+        CCPP_CONSTANT_STD_NAMES,
+        CCPP_LOOP_VAR_STD_NAMES,
+    )
+    from xdsl_ccpp.util.errors import CcppInputError
+
+    skip = CCPP_LOOP_VAR_STD_NAMES | CCPP_CONSTANT_STD_NAMES
+    stem = os.path.splitext(os.path.basename(path))[0]
+    tables = []
+    for meta in parse_meta_file(path, is_scheme=False):
+        props = meta.table_properties
+        for key in ("name", "type"):
+            if not props.hasAttr(key):
+                raise CcppInputError(
+                    f"{path}:{props.line_no}: [ccpp-table-properties] has no '{key}'"
+                )
+        name = props.getAttr("name")
+        if not meta.arg_tables:
+            raise CcppInputError(
+                f"{path}:{props.line_no}: table '{name}' has no [ccpp-arg-table]"
+            )
+        seen = {}
+        for at in meta.arg_tables:
+            at_name = str(at.attrs.get("name", "")).lower()
+            if at_name in seen:
+                raise CcppInputError(
+                    f"{path}:{at.line_no}: table '{name}' already has a "
+                    f"[ccpp-arg-table] '{at_name}' (at line {seen[at_name]})"
+                )
+            seen[at_name] = at.line_no
+        variables = []
+        for arg in meta.arg_tables[0].getFunctionArguments():
+            p = {k.lower(): v for k, v in arg.getAttrs().items()}
+            for key in ("standard_name", "type"):
+                if not p.get(key):
+                    raise CcppInputError(
+                        f"{path}:{arg.line_no}: variable '{arg.name}' has no '{key}'"
+                    )
+            if p["standard_name"].lower() in skip:
+                continue
+            variables.append(HostVariable(
+                local_name=arg.name,
+                standard_name=p["standard_name"],
+                units=p.get("units", ""),
+                type=p["type"],
+                kind=p.get("kind") or None,
+                protected=p.get("protected", "").strip().lower() in ("true", ".true."),
+                dimensions=list(_parse_dims(p.get("dimensions", "()"))),
+                properties=p,
+                line=arg.line_no,
+            ))
+        tables.append(HostTable(
+            name=name,
+            type=str(props.getAttr("type")),
+            module=props.getAttr("module_name") if props.hasAttr("module_name") else stem,
+            variables=variables,
+            file=path,
+            line=props.line_no,
+        ))
+    return tables
+
+
+# ---------------------------------------------------------------------------
 # IR construction
 # ---------------------------------------------------------------------------
 

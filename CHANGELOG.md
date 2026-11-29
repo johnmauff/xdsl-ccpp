@@ -17167,3 +17167,528 @@ tolerance) 2/2: `outfrq_uw_vdiff_derecho_gpu` (UW_* fields match again) and
 `outfrq_gw_cam7_derecho_gpu` (answers unchanged by the extra pushes). The cam7
 suite's GPU test (F2000_C7) still fails at RUN upstream, so the `cam7_cap`
 change is checked only through `gw_cam7`.
+
+## `resident-physics-state`, group A: host-declared device variables resident for the whole run (2026-11-25)
+
+Plan: `CAM-SIMA.xdsl-ccpp/resident_physics_state_plan.md`; stage-1 inventory
+`CAM-SIMA.xdsl-ccpp/resident_state_inventory.md` (149 host variables in the
+cam4 MPAS GPU host cap's per-step constructs; group A = 73 touched by no host
+code between physics calls except generated allocation, initial/snapshot
+reads, the snapshot check and restart writes; `read_restart_physics` is an
+empty stub, so no restart reads).
+
+xdsl-ccpp:
+- `gpu_ccpp_cap_pass.py` `_analyze_one_suite_residency`: a variable whose host
+  metadata declares `memory_space = device` is resident for the whole run --
+  `enter data copyin` in `ccpp_init`, `exit data copyout` in `ccpp_final`,
+  `present` in between -- instead of per time step (a `data copy` around each
+  suite-part call when only `run` used it). Variables resident only because
+  schemes disagree keep their per-step anchors. The host keeps the copies
+  coherent around its own host reads and writes between suite calls.
+- `gpu_debug_print_pass.py`: Part A (array-size diagnostics after a
+  residency op) also walks `ccpp_init`, where that residency is now
+  established.
+- Tests: 7 expectations updated from per-step `copy` regions to whole-run
+  enter/exit (`test_gpu_residency.py` two, renamed; `test_ddt_member_residency.py`,
+  `test_gpu_data_hoisting.py`, `test_gpu_directives.py`
+  `test_ccpp_cap_level_gets_whole_run_residency`); the two debug-print tests
+  pass again with the pass change. Unit tests 1641 passed; FileCheck pass.
+- `cap_oracle diff` vs main: xdsl137gpu (35 GPU cases) and xdsl125/125i/125n
+  (109 CPU cases): all IDENTICAL -- no CAM-SIMA host variable declared device
+  before this change. With group A marked (generated in a scratch copy of the
+  cam4 MPAS GPU case's `physics_types.meta`): the 68 marked variables leave
+  every per-step construct of `cam_ccpp_cap.F90` except `present`; entered
+  in `ccpp_init`, copied back in `ccpp_final`; `cam4_cap.F90` unchanged.
+
+CAM-SIMA (registry): optional `memory_space="device"` variable attribute
+(`registry_v1_0.xsd`, `generate_registry_data.py` writes it to the `.meta`
+and generates `physics_types_update_device`/`_update_host` with
+`!$acc update ... if_present` per device variable); 68 group-A variables
+marked in `registry.xml`; calls after `physics_read_data`, before
+`physics_check_data` and before `write_restart_physics`; ccs_config
+`Depends.nvhpc`: `physics_types.o` compiled with OpenACC
+(`REGISTRY_GPU_OBJS`). Registry unit-test samples updated (two empty routines
+each; `reg_good_simple.xml` marks `latitude` device); CAM-SIMA Python unit
+tests 196 passed. The original capgen does not accept `memory_space` in
+metadata (already the case for 23 scheme `.meta` files); out of scope.
+
+Verification of the above: xdsl139gpu (full `aux_sima_gpu`, nvhpc GPU vs
+`20261122-894897e-nvhpc`, zero tolerance): 33 PASS, F2000_C7 known upstream RUN
+failure, 1 FAIL -- `outfrq_uw_vdiff_derecho_gpu` BASELINE DIFF in `UW_tpert`,
+`UW_qpert`, `UW_tke` only (3 of 90 fields; state identical). `tpert`, `qpert`,
+`tke` are group A variables that only CPU schemes use in that suite, so they
+were not "diverged": the host cap synced them once around the whole suite part,
+and inside it `bretherton_park_diff_run` (CPU) wrote them before the CPU
+diagnostics scheme handed them to `history_out_field`, which read the present,
+stale device copy (the `host-scheme-present-coherence` rule acts only inside
+the suite cap).
+
+Fix (user's option 1, 2026-11-25), `transforms/util/cap_shared.py`:
+- `find_diverged_suite_vars`: the host's `memory_space = device` declaration
+  counts as a device use, so a host-declared device variable that a CPU scheme
+  uses is diverged and its touches are synced per call inside the suite cap,
+  with the coherence pushes (`update device` after each CPU writer).
+- `find_device_readonly_host_vars`: also a host-declared device variable that
+  no scheme writes on the device, even with no device use at all -- its device
+  copy is never newer than the host copy, so CPU callers need no pull.
+- Tests: 9 expectations of the old host-cap update hoisting for such variables
+  rewritten to whole-run residency + per-call push inside the suite, no pull
+  (`test_gpu_data_hoisting.py` 4, `test_omp_hoisting.py` 3,
+  `test_omp_directives.py`, `test_gpu_residency.py`); new
+  `TestOmpTargetUpdatePrinter` (the "target update from" rendering the rewritten
+  test no longer produces). Unit tests 1642 passed; FileCheck pass.
+- `cap_oracle diff` against the group A tree (`git stash create` 5994f0e):
+  xdsl139gpu 35 GPU cases -- 32 IDENTICAL (all cam4); `vdiff_bretherton_park`:
+  `tpert`/`qpert`/`tke` pushed after `bretherton_park_diff_run` (before the
+  diagnostics call), host-cap pull/push around the suite part gone;
+  `microp_aero_bam`, `cam7`: host-cap update pairs of `ast`/`aist` (read-only on
+  the device) removed. xdsl125/125i/125n 109 CPU cases: all IDENTICAL.
+
+Verification: xdsl140gpu (nvhpc GPU vs `20261122-894897e-nvhpc`, zero
+tolerance) 2/2: `outfrq_uw_vdiff_derecho_gpu` (UW_tpert/UW_qpert/UW_tke match
+again) and `outfrq_microp_aero_bam_derecho_gpu`. With xdsl139gpu, every
+`aux_sima_gpu` test is bit-for-bit with group A resident, except the known
+upstream F2000_C7 RUN failure (the cam7 suite's cap change is not run-verified).
+
+## `resident-physics-state`, groups B, D, E: coupler fields, `coszrs_rad`, topography statics (2026-11-25)
+
+Scope (user, 2026-11-25): groups C (dycore state) and F (constituents) are
+not done -- their only host-to-device boundary is the dynamics-to-physics
+coupling (`dp_coupling`/`dyn_coupling_impl`, including its direct
+`qneg`/`geopotential_temp`/`update_dry_static_energy` calls), which a
+GPU-resident dycore replaces; work there now would be redundant. No xdsl-ccpp
+change: host-declared device variables already get whole-run residency.
+
+CAM-SIMA:
+- Registry: `memory_space="device"` on the 37 `cam_in`/`cam_out` members the
+  cam4 host cap moved per step (group B), `coszrs_rad` (D), `sgh`, `landm` (E).
+- `generate_registry_data.py`: the update routines also cover DDT members
+  (`!$acc update device(cam_in%sst) if_present`), and each DDT instance with
+  device members gets its own pair, `physics_types_<instance>_update_device` /
+  `_update_host`, so a boundary syncs only its own fields (the module-wide
+  routines would also move the group-A variables). Registry samples updated;
+  `reg_good_ddt.xml` marks `longitude` device (a member for FV, top-level for
+  EUL/SE). CAM-SIMA Python unit tests 196 passed.
+- Syncs: `import_fields` ends with `physics_types_cam_in_update_device`;
+  `export_fields` starts with `physics_types_cam_out_update_host`;
+  `physics_types_update_device` once after `topography_statics_read_file`
+  (it runs after `phys_init`); `orbital_data_advance` ends with
+  `!$acc update device(coszrs_rad) if_present`; ccs_config `Depends.nvhpc`:
+  `orbital_data.o` compiled with OpenACC (`HOST_GPU_OBJS`).
+- Not marked (static, ~10 MB/day, hand-written metadata with their own init
+  order): `lat_deg`, `thermodynamic_active_species_{liq,ice}_idx`, `tropp_p_loc`.
+
+Generated caps, the 35 xdsl139gpu GPU cases with the new registry metadata vs
+the case's own (same xdsl-ccpp): suite caps unchanged everywhere; host caps
+lose the per-step copies of the 40 variables (cam4: entered in `ccpp_init`,
+copied back in `ccpp_final`, `present` in the run phase), no new update
+directive in any cap; `ccpp_datatable.xml` differs only in the metadata path.
+
+Verification: xdsl141gpu, full nvhpc `aux_sima_gpu` vs `20261122-894897e-nvhpc`
+(zero tolerance): 35 tests, 34 pass, 1 known failure (`F2000_C7`, upstream missing
+PUMAS inputs), 0 FAIL.
+
+## `resident-physics-state`, minor items: energy members, tendencies (2026-11-25)
+
+Remaining non-dycore host/device traffic (user, 2026-11-25: remove all that is
+avoidable, however minor). No xdsl-ccpp change. The `zm_conv_convtran` upload
+(item 3) is the host-side `dpdry` unit conversion in the cap; it is fixed
+separately (`AccKernelsOp`, `gpu-conversion-residency`).
+
+CAM-SIMA:
+- Registry: `memory_space="device"` on the five `phys_state` energy members
+  (`te_ini_dyn`, `te_cur_dyn`, `tw_ini`, `tw_cur`, `teout`; group A members
+  left out before the update routines covered DDT members) and the three
+  `phys_tend` totals.
+- `generate_registry_data.py`: the per-step zeroing routine
+  (`physics_types_tstep_init`) also zeroes a device variable's device copy in
+  place: `call zero_device_array(x)` after the host assignment (kept, so
+  `physics_types_update_device` after a snapshot read pushes zeros, not NaN).
+  `zero_device_array` is a private generic interface with one specific
+  procedure per (type, kind, rank) needed (e.g.
+  `zero_device_array_real_kind_phys_2d`, assumed-shape dummy): under
+  `_OPENACC`, `if (acc_is_present(array))` an `!$acc kernels present(array)`
+  assignment; otherwise nothing. `use openacc` under `#ifdef _OPENACC` when
+  needed. First version (xdsl142gpu) zeroed `phys_tend%dTdt_total` directly in
+  a kernels region: every FPHYStest GPU case died on step 1 with
+  CUDA_ERROR_ILLEGAL_ADDRESS (the kernel dereferences `phys_tend`, which is
+  not on the device); the helper's plain dummy avoids that. Sample
+  `reg_good_complete.xml` marks `standard_var` (a scalar) device. Python unit
+  tests 196 passed.
+- `phys_run2` ends with `physics_types_phys_tend_update_host` (the
+  physics-to-dynamics coupling reads the tendencies on the host): one download
+  per step instead of a copy in and out per suite part.
+- Host statics (`lat_deg`, `thermodynamic_active_species_{liq,ice}_idx`,
+  `tropp_p_loc`, item 4): not done -- `gen_registry` reads hand-written host
+  `.meta` with ccpp_framework's parser, which rejects `memory_space`; waits
+  for BACKLOG `capgen-free-build` (no workaround, user).
+
+Generated caps, the 35 xdsl141gpu GPU cases (24 distinct) with the new
+registry metadata vs the case's own (same xdsl-ccpp): suite caps unchanged;
+host caps enter the 8 variables in `ccpp_init`, copy them out in `ccpp_final`,
+`present` in between (cam4: the per-part `copy` of the tendencies and the
+`exit data copyout` of the energy members are gone); no new update directive
+in any cap; `ccpp_datatable.xml` differs only in file paths.
+
+Verification: xdsl143gpu, full nvhpc `aux_sima_gpu` vs `20261122-894897e-nvhpc`
+(zero tolerance): 35 tests, 34 pass, 1 known failure (`F2000_C7`, upstream missing
+PUMAS inputs), 0 FAIL.
+
+## `gpu-conversion-residency`: per-call unit conversions on the device (2026-11-28)
+
+`resident-physics-state` item 3. The cam4 suite cap converted `dpdry` (Pa ->
+hPa) for `zm_conv_convtran` on the host into `dpdry_unit_conv`, with no
+directive; the scheme's `copyin` then uploaded the temporary every call
+(~18 MB/day, inferred). `dpdry` (`phys_state%pdeldry`) is already on the
+device there.
+
+- New ops (`ccpp_utils`): `AccKernelsOp` (`!$acc kernels present(...)`,
+  directive lines under `USE_GPU`, body in every build), `OmpTargetOp`
+  (`!$omp target`, unguarded like the other OpenMP ops; not work-shared),
+  `UnitAssignOp` (`dest = source <op> factor`, no allocation); printer cases
+  in `print_ftn.py`.
+- `GPUDataPass._device_unit_conversions` (after the present regions): for
+  each scheme call, a non-optional array argument with `memory_space =
+  device` whose value is a per-call `UnitConvertOp` of a suite dummy gets an
+  alloc-only `UnitConvertOp`, `enter data create` (OpenMP `map(alloc:)`), the
+  conversion as a `UnitAssignOp` in a device region, the call, the
+  write-back in a device region (inout/out), `exit data delete` (`release`)
+  and a safe deallocate. Inserted at the call, after its syncs, inside the
+  error guard. Suite-boundary conversions, kind casts and vertical flips
+  stay on the host (BACKLOG `gpu-conversion-residency`).
+- Fix (`suitecap/call_sequence.py`): per-call marshaling read the merged
+  intent, which the suite cap writes into the first scheme's argument
+  ("in" + "inout" -> "inout"), so an intent(in) call that came first got a
+  write-back (`p = p_unit_conv * 100.0_kind_phys`: a round trip that can
+  change bits, CPU builds too). It now reads the declared intent
+  (`_scheme_intent`). No CAM-SIMA cap had this.
+- Tests: `tests/unit/test_gpu_device_unit_conversion.py` (acc and omp:
+  intent in on the device with no write-back, inout written back on the
+  device, host scheme keeps the host conversion). 1592 unit tests pass.
+
+cap_oracle diff vs HEAD (d5276fb), the 35 xdsl143gpu cases and the cam4 CPU
+configuration: only `cam4_cap.F90` of the GPU cam4 cases changes (12 lines:
+the `dpdry_unit_conv` create, kernels region and delete); every other
+configuration IDENTICAL.
+
+Verification: xdsl144gpu, 7 cam4 nvhpc GPU tests (SE and MPAS, QPC4 and F compsets, debug
+and production) all PASS, bit-for-bit against the CPU baseline `20261122-894897e-nvhpc`.
+
+## `capgen-free-build` step B: host `.meta` read by xdsl_ccpp in `gen_registry` (2026-11-28)
+
+CAM-SIMA's registry generator read the 28 hand-written host `.meta` files with
+ccpp_framework's `parse_metadata_file`, which rejects `memory_space`; that
+blocked `resident-physics-state` item 4 (host statics on the device).
+
+- `py_api.read_host_metadata(path)`: host tables as plain records
+  (`HostTable`: name, type, module, variables, file, line; `HostVariable`:
+  local/standard name, units, type, kind, protected, dimensions, every
+  property, line). Module = `module_name`, else the file stem; CCPP loop
+  variables and constants left out (new `CCPP_LOOP_VAR_STD_NAMES`,
+  `CCPP_CONSTANT_STD_NAMES` in `ccpp_conventions`); names keep their case.
+- `parse_meta_file`: malformed input is a `CcppInputError` with `file:line`
+  instead of an `assert` (line outside a table, missing `=`, unknown table
+  property or type, arg table before table properties, no table); an
+  argument declared twice in one arg table is now an error (it silently
+  replaced the first). Tables and arguments record their line. All 227
+  CAM-SIMA `.meta` files still parse.
+- CAM-SIMA (separate commit): `host_meta.py` (neutral records),
+  `host_meta_xdsl_ccpp.py` (adapter, lowercases names as ccpp_framework
+  does), `metadata_file_to_files` takes either reader, `gen_registry(...,
+  ccpp_generator=)`, `cam_autogen`/`cam_config` pass the case's generator;
+  the in-process xdsl_ccpp path probe is one helper.
+- Tests: `tests/unit/test_read_host_metadata.py` (records, module rule,
+  filter, 12 error cases); 1606 unit tests pass. CAM-SIMA:
+  `test_registry.py` runs every test with both readers (58 pass); all 225
+  Python unit tests pass.
+
+Identity (generation only): the fields `gen_registry` uses, both readers,
+28 registry `.meta` files: 0 differ. `gen_registry` on SE, MPAS and no
+dycore: generated files, File objects, IC names, constituents, restart and
+initial-value lists identical.
+
+Verification: xdsl145gpu with `resident-physics-state` item 4 (34 PASS,
+1 KNOWN vs `20261122-894897e-nvhpc`); CPU output unchanged by design.
+
+## `resident-physics-state` item 4: host statics resident on the device (2026-11-28)
+
+CAM-SIMA only (hand-written host `.meta`, possible since `capgen-free-build`
+step B): `memory_space = device` on `lat_deg` (`physics_grid.meta`),
+`thermodynamic_active_species_{liq,ice}_idx` (`air_composition.meta`) and
+`tropp_p_loc` (`tropopause_climo_read.meta`). All four are set once in
+`cam_init` before `phys_init` (`phys_grid_init`, `air_composition_init`,
+`tropopause_climo_read_file`), never written afterwards, and only
+`intent(in)` in every scheme, so no host sync is needed: the cap's entry at
+suite initialize carries the final values.
+
+cap_oracle (the 7 xdsl144gpu cam4 cases): `diff --base HEAD` IDENTICAL (step
+B's parser changes alter no cap); against the caps xdsl144gpu built, only
+`cam_ccpp_cap.F90` changes, 183 `!$acc` lines in every configuration: the
+four join the initialize `enter data copyin`/finalize `exit data copyout`
+and the `present` lists; their per-call `copyin` (`tropp_p_loc`, `lat_deg`)
+and per-group enter/exit (species indices) are gone. Suite caps unchanged.
+14 of the GPU test configurations use them.
+
+Verification: xdsl145gpu, full nvhpc `aux_sima_gpu` (35 tests) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit, 1 KNOWN (F2000_C7,
+upstream RUN failure). This also covers `capgen-free-build` step B (the
+registry generator read the host `.meta` with xdsl_ccpp).
+
+## `capgen-free-build` step A: CAM-SIMA's generator helpers in `cam_gen_tools` (2026-11-28)
+
+CAM-SIMA only. New package `cime_config/cam_gen_tools/`: exact copies of
+five ccpp_framework 32f54e6 modules (`fortran_write.py`, `xml_tools.py`,
+`parse_source.py`, `parse_object.py`, `parse_log.py`; Apache-2.0,
+provenance in its `__init__.py`). Only the imports between them changed:
+relative, and `xml_tools.py` no longer puts its own directory first on
+`sys.path` (in a capgen build that would have let the copies shadow
+ccpp_framework's modules of the same names, or the reverse). `__init__.py`
+exports the names `parse_tools`/`fortran_tools` export from them.
+
+- Rewired to `cam_gen_tools` (both generators): `create_readnl_files.py`,
+  `hist_config.py`, `cam_build_cache.py`, `cam_autogen.py`
+  (`read_xml_file`), `generate_registry_data.py`, `write_init_files.py`,
+  `write_restart_physics.py`; each puts `cime_config` on the path itself
+  instead of `ccpp_framework/scripts`. `metadata_file_to_files` takes a
+  logger (was a `CCPPFrameworkEnv` used only as a logger holder); the capgen
+  metadata reader builds its own and imports `framework_env`/
+  `metadata_table` on first use.
+- Error classes: code that raised ccpp_framework's `CCPPError`/
+  `ParseInternalError` now raises `cam_gen_tools`'; the catches are in the
+  same rewired modules. Tests updated: `test_build_cache`,
+  `test_create_readnl_files` (`assertRaises` class), `test_registry`
+  (logger, class).
+- Checks: CAM-SIMA Python tests 223 pass, 2 skipped: the capgen versions of
+  `test_good_complete_registry` and `test_missing_use_statement`
+  (`@skip_with_capgen`; their xdsl_ccpp versions run). Not step A: capgen
+  rejects the `memory_space` marks in CAM-SIMA's host metadata (item 4,
+  group A registry). User, 2026-11-28: capgen builds are unsupported on
+  this branch until the physics state is device resident and the marks can
+  be moved out of the metadata. Identity,
+  generation only: HEAD's Python vs the working tree's, registry on SE, MPAS,
+  none (xdsl_ccpp reader) and the namelist readers of all 42 scheme namelist
+  XMLs: 94 files IDENTICAL. An xdsl_ccpp registry generation with the six
+  generator modules imported loads no ccpp_framework module and has none on
+  `sys.path`.
+
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
+Remaining ccpp_framework uses then: `cam_autogen.py` (steps C, D, E, F; done since).
+
+## `capgen-free-build` steps C, D: scheme discovery and datatable report from xdsl_ccpp (2026-11-28)
+
+- `py_api.metadata_table_names(path)`: names of every table in a `.meta`, in
+  file order, any type (as capgen's `find_scheme_names`, whose every-table
+  answer decides CAM-SIMA's "XML associated with more than one scheme"
+  error); a missing `name` is a `CcppInputError` with `file:line`.
+- `py_api.datatable_report(path, item)` over
+  `tools/ccpp_datatable.read_datatable_report`, next to the writer:
+  `utility_files` (`ccpp_files/utilities`, file order) and `dependencies`
+  (sorted, unique), as `ccpp_datafile.datatable_report` answers them; the
+  datatable layout stays xdsl_ccpp's own.
+- CAM-SIMA (separate commit): `cam_autogen.generate_physics_suites` uses
+  them for `CCPP_GENERATOR=xdsl_ccpp` through `_xdsl_ccpp_py_api` (the
+  shared in-process import); capgen builds keep `find_scheme_names` and
+  `ccpp_datafile`.
+- Tests: `tests/unit/test_host_build_queries.py`; 1611 unit tests pass;
+  CAM-SIMA Python tests 223 pass, 2 skipped (step A).
+
+Identity (generation only): both finders over every `.meta` in
+`ncar_ccpp/schemes` + `test/test_schemes` (206 files): per-file names
+identical, `_find_metadata_files` scheme -> files map identical (291
+schemes). Both reports on the 35 xdsl145gpu datatables, both items:
+identical (up to 7 utility files, 74 dependencies).
+
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
+
+## `capgen-free-build` step F: ccpp_framework imports capgen-only, with a guard test (2026-11-28)
+
+CAM-SIMA only. `cam_autogen.py` no longer imports ccpp_framework (nor
+`resolved_var_capgen`, which does) at module level and no longer puts
+`ccpp_framework/scripts` on `sys.path`: `_capgen_framework()` imports
+`ccpp_capgen`, `framework_env`, `metadata_table`, `ccpp_datafile` and
+`resolved_var_capgen` on first use, and module-level wrappers (`capgen`,
+`CCPPFrameworkEnv`, `find_scheme_names`, `DatatableReport`,
+`datatable_report`) call through it, so call sites and the existing mocks
+in `test_cam_autogen` are unchanged; only capgen builds call them.
+`gen_namelist_files` moved out of the old `try:` block (it is CAM-SIMA's).
+
+New `test/unit/python/test_capgen_free_guard.py`:
+- static: no module on the xdsl_ccpp path (cam_autogen, create_readnl_files,
+  hist_config, cam_build_cache, generate_registry_data, write_init_files,
+  write_restart_physics, the host_meta and resolved_var adapters) imports a
+  ccpp_framework module at module level (names taken from
+  `ccpp_framework/scripts`);
+- runtime: a fresh interpreter in which every ccpp_framework import raises
+  runs the registry generator (xdsl_ccpp reader), scheme discovery
+  (`py_api.metadata_table_names`) and the namelist generator, then finds no
+  ccpp_framework module loaded and none on `sys.path`.
+Sensitivity: on HEAD's `cam_autogen.py` the static check flags its five
+module-level imports; a capgen-only call added to the runtime script fails it
+("xdsl_ccpp build imported ccpp_framework: ccpp_capgen").
+
+Checks: CAM-SIMA Python tests 225 pass, 2 skipped (step A). The capgen path
+still loads all five modules through the wrappers.
+
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
+
+## `capgen-free-build` step E: framework runtime sources only from `xdsl_ccpp/framework_src` (2026-11-28)
+
+xdsl_ccpp builds compiled `ccpp_hashable`, `ccpp_hash_table`,
+`ccpp_constituent_prop_mod` and `ccpp_scheme_utils` from CAM-SIMA's
+`ccpp_framework/src` (`--framework-src-dir`) and the capture modules from
+xdsl_ccpp's `framework_src`: both at once. Now only the bundled copies
+(user, 2026-11-28: xdsl_ccpp takes everything from its own bundled source).
+
+- Bundled sources made a superset that behaves like ccpp_framework's
+  (ccpp_framework 32f54e6):
+  - `ccpp_constituent_prop_mod.F90`: now identical to ccpp_framework's. The
+    bundled copy zero-filled constituents without a default; ccpp_framework
+    fills every constituent with its `default_value` (`huge` when none was
+    given). User decision: match the framework bit-for-bit.
+  - `ccpp_scheme_utils.F90`: ccpp_framework's module (adds
+    `ccpp_initialize_constituent_ptr`, which `--capgen-api` caps such as
+    CAM-SIMA's call; lookups then run ccpp_framework's code exactly, through
+    the constituents object's hash table) plus the bundled
+    `ccpp_scheme_utils_set_constituents` path (linear, case-insensitive
+    search, unknown name -> `int_unassigned`, no error). One difference
+    from ccpp_framework: a lookup before either initialization returns
+    `int_unassigned` without an error (ccpp_framework: "module not
+    initialized").
+  - `ccpp_hash_table.F90`: keeps the iterative overflow-chain finalization
+    (ifx crash fix; deallocation only). `ccpp_hashable.F90`,
+    `ccpp_constituent_prop_mod.meta`: identical.
+- `tools/ccpp_datatable.py`: one list, `_FRAMEWORK_F90_FILES` (hashable,
+  hash_table, constituent_prop_mod, scheme_utils, capture_mod,
+  capture_constituents_mod, in compile order), from `framework_src` only;
+  `_REAL_FRAMEWORK_F90_FILES`, the `framework_src_dir` branch and parameter
+  removed. `ccpp_dsl --framework-src-dir` is deprecated and ignored (one
+  warning); `cam_case` (cap_oracle) no longer passes it. Resolves BACKLOG
+  `framework-src-resolution-unify`.
+- CAM-SIMA (separate commit): `cam_autogen` no longer passes
+  `--framework-src-dir`.
+- Examples: not changed. Their constituents without a default are filled
+  by their hosts after initialization (they port ccpp_framework's own
+  capgen tests, which pass with ccpp_framework's fill); if a ctest example
+  fails on a constituent value, give that constituent an explicit
+  `default_value` (zero, as before).
+- Tests: `test_datatable` (utility files = `ccpp_kinds.F90` + the six
+  bundled files, compile order) replaces the `framework_src_dir` test; 1611
+  unit tests pass; CAM-SIMA Python tests 225 pass, 2 skipped.
+
+cap_oracle diff vs HEAD (cam4 SE GPU and MPAS Kessler GPU, xdsl145gpu): every
+cap IDENTICAL; only `ccpp_datatable.xml` differs (the four framework paths in
+both utility sections now under `xdsl_ccpp/framework_src`).
+
+Verification: xdsl146gpu, full nvhpc `aux_sima_gpu` (34 tests, F2000_C7 excluded) vs the CPU
+baseline `20261122-894897e-nvhpc`: 34 PASS bit-for-bit; gnu (xdsl146g) and intel
+(xdsl146i): every non-ERS test that ran PASS against `20261122-894897e-{gnu,intel}`
+(their ERS tests fail on upstream's missing restart reading, now excluded).
+Still pending: the xdsl-ccpp examples (ctest), for the constituent default fill.
+
+## `resident-physics-state`: closed; perf28/perf29 results (2026-11-28)
+
+Done: groups A (73 physics-only variables), B (coupler fields), D
+(`coszrs_rad`), E (`sgh`/`landm`); minor items 1-2 (energy members,
+tendencies); item 3 (`gpu-conversion-residency`); item 4 (host statics).
+Deferred until the dycore runs on the GPU (user): groups C (dycore and derived
+state), F (constituents), item 5 (`tracer-data-device-interpolation`) --
+BACKLOG `gpu-dycore-boundary-residency`.
+
+perf28 (clean, MPAS 120 km cam4, 1 GPU node, 24 ranks) vs perf25 (4 CPU nodes;
+and the clean GPU run before this work), s/day, slowest rank:
+
+| | 4 CPU nodes (perf25) | GPU before (perf25) | GPU now (perf28) |
+|---|---|---|---|
+| phys_run1 | 4.44 | 3.56 | 2.72 |
+| phys_run2 | 0.21 | 0.89 | 0.76 |
+| phys_timestep_init | 0.05 | 0.59 | 0.58 |
+| physics (run, mean over ranks) | 4.26 | 4.13 | 3.31 |
+| d_p + p_d coupling | 0.29 | 2.58 | 2.56 |
+| whole model | 12.39 | 79.61 | 82.44 |
+
+Physics on one GPU node is now 1.16x (slowest rank, incl. timestep_init) to
+1.29x (mean, run phases) faster than on four CPU nodes (perf25: 0.92-1.03x).
+The whole model is still 6.7x faster on the CPU nodes (MPAS dycore on the GPU
+node's CPU cores); perf28's +3 s/day over perf25 is one rank stalling in
+`small_step_prep` (no dycore change).
+
+perf29 (nsys, rank 0) vs perf26, transfers in the run phase, GB/day, same
+grouping (to GPU / to host):
+
+| | perf26 | perf29 |
+|---|---|---|
+| physics-only fields | 1.37 / 0.83 | 0.22 / 0.07 |
+| `phys_tend` | 0.11 / 0.11 | 0.00 / 0.05 |
+| coupler `cam_in`/`cam_out` | 0.04 / 0.02 | 0.02 / 0.02 |
+| constituents (deferred) | 1.06 / 1.06 | 1.06 / 1.06 |
+| dycore + derived state (deferred) | 0.49 / 0.20 | 0.48 / 0.20 |
+| dycore's direct `qneg`/`geopotential_temp` (deferred) | 0.70 / 0.30 | 0.70 / 0.30 |
+| **total** | **3.75 / 2.51** | **2.48 / 1.70** |
+
+Total 6.26 -> 4.18 GB/day (-33%); the targeted categories -90%. Host time in
+the cap's data constructs 1.29 -> 0.54 s/day. About 80% of what is left is
+deferred boundary data. The plan's 0.7-1.1 GB/day floor assumed constituents
+and dycore state once each way per step, i.e. groups C and F.
+
+Considered and not done (user, 2026-11-28): keeping `lc_constituent_array` on
+the device within a step (timestep_init through `physics_after_coupler`; today
+copied both ways around each of the 4 group calls: 2.13 GB/day, 0.63 s/day host
+wall time on profiled rank 0). Saving ~0.4-0.5 s/day (~10-15% of GPU physics,
+<1% of the model); removed again once the dycore runs on the GPU; risky (host
+aliases of the array, host code between the physics phases; the 2026-11-12
+whole-run attempt gave full-model NaNs that FPHYStest missed).
+
+perf29 also found: the GPU schemes spend 89% of their CPU time in the
+OpenACC/CUDA runtime (launch and synchronization) against 1.34 s/day of GPU
+kernels -- BACKLOG `gpu-kernel-launch-reduction` (update 2026-11-28).
+
+Reports: `/glade/work/dennis/cam_sima_perf/perf28.md`, `perf29.md`.
+
+## `wv-sat-goffgratch-point-matches-vector`: per-point Goff-Gratch uses the vector expressions (2026-11-28)
+
+Answer-changing, on its own (user, 2026-11-20 and 2026-11-28: done before
+`gpu-kernel-launch-reduction` so later work verifies bit-for-bit against one
+new baseline). atmospheric_physics `xdsl-support` c212a9f, pinned by CAM-SIMA
+`xdsl-ccpp-adapter` 8ee4afa; testmod tolerances 18280b0.
+
+`to_be_ccppized/wv_sat_methods.F90`: `GoffGratch_svp_water` computed
+`log10(tboil/t)`, the vector form `log_tboil - log10(t)`; the per-point ice form
+called `log10(6.1071)` at run time, the vector form used a `parameter`. Now a
+module `log_tboil` (set in `wv_sat_methods_init`, in the `declare create` /
+`update device` lists) serves both water forms, and a module `log_param` both
+ice forms. Roundoff wherever the per-point form runs (cam4 schemes, incl. the
+GPU `qsat_line` kernels); vector callers (PUMAS) unchanged.
+
+Verification (CPU vs the 20261122 tags, new tags `20261128-8ee4afa-{gnu,intel,nvhpc}`
+under `/glade/work/dennis/cam_sima_baselines`):
+- xdsl147g/i/n: the changed set is the same on all three compilers --
+  analy_ic_cam4 x2, se_cam4 x5, Hack, HB vdiff, MCSP (not gnu), microp_aero BAM,
+  RK stratiform, UW vdiff, ZM; every other test bit-for-bit.
+- CAM's snapshots were made with the old expression (CAM compiles the same
+  atmos_phys file; cam_development pins atmos_phys0_34_004), so five snapshot
+  checks stopped at their own-compiler tolerance (2e-15): ZM (gnu, 1.4e-9),
+  MCSP (intel, 1.7e-6), RK stratiform (gnu, intel, 1.2e-11), UW vdiff (gnu,
+  2.6e-10), microp_aero BAM (gnu, 5.4e-13). Temporary testmod tolerances
+  (user, 2026-11-28): ZM, MCSP `min_difference = 1e-5`; RK stratiform, UW
+  vdiff, microp_aero BAM `1e-9` (RK stratiform also
+  `cross_compiler_min_difference = 1e-9`). Hack (report-only check) shows
+  2.9e-4 relative at one point in step 1: a small temperature tendency where
+  shallow convection's outcome shifted (temperature itself 2.2e-8).
+- xdsl148g/i/n: the stopped tests rerun with `tests=` into the new tags (pass).
+- xdsl147gpu (compare 20261128-8ee4afa-nvhpc): 35/35 GPU bit-for-bit with the
+  nvhpc CPU baseline, incl. every changed test and the new DEBUG PUMAS GPU test
+  (`SMS_D_Ln2 ... outfrq_pumas_derecho_gpu`, aux_sima_gpu). Build 37.6 min with
+  8 slots (write_psubmit default now 12, longest first).
+
+Upstream: not opened (user, 2026-11-28). PR kit (patch against ESCOMP `main`,
+commit message, issue, PR text, steps):
+`CAM-SIMA.xdsl-ccpp/upstream_prs/goffgratch/`.

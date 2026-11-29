@@ -203,17 +203,21 @@ class TestCapgenFilesSection:
         # suite cap, not a utility.
         assert "caps/s1_cap.F90" not in utility_paths
 
-    def test_framework_src_dir_files_replace_the_bundled_ones(self, build_module, tmp_path):
-        """--framework-src-dir (CAM-SIMA's own ccpp_framework) selects its
-        framework files, whatever the host API."""
-        from xdsl_ccpp.tools.ccpp_datatable import _REAL_FRAMEWORK_F90_FILES
-        for name in _REAL_FRAMEWORK_F90_FILES:
-            (tmp_path / name).write_text("")
+    def test_utilities_only_bundled_framework_sources(self, build_module):
+        """capgen-free-build step E: the utility files are the generated
+        ccpp_kinds.F90 and xdsl_ccpp's own bundled framework sources, in
+        compile order -- never a host's ccpp_framework/src, never a mix."""
+        from xdsl_ccpp.tools.ccpp_datatable import _FRAMEWORK_F90_FILES, _FRAMEWORK_SRC_DIR
         module = build_module([_scheme_meta("s1")], [], None)
-        root = build_datatable(_module_to_mlir(module), [], framework_src_dir=str(tmp_path))
-        utility_paths = [el.text for el in root.findall("./capgen_files/utilities/file")]
-        for name in _REAL_FRAMEWORK_F90_FILES:
-            assert str(tmp_path / name) in utility_paths
+        root = build_datatable(_module_to_mlir(module), ["caps/ccpp_kinds.F90"])
+        for section in ("./ccpp_files/utilities/file", "./capgen_files/utilities/file"):
+            paths = [el.text for el in root.findall(section)]
+            assert paths == ["caps/ccpp_kinds.F90"] + [
+                os.path.abspath(os.path.join(_FRAMEWORK_SRC_DIR, n))
+                for n in _FRAMEWORK_F90_FILES]
+        assert _FRAMEWORK_F90_FILES[:4] == (
+            "ccpp_hashable.F90", "ccpp_hash_table.F90",
+            "ccpp_constituent_prop_mod.F90", "ccpp_scheme_utils.F90")
 
     def test_utilities_contains_vendored_framework_files(self, build_module):
         module = build_module([_scheme_meta("s1")], [], None)

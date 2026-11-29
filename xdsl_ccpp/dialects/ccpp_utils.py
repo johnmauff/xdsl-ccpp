@@ -714,6 +714,60 @@ class AccParallelOp(IRDLOperation):
         )
 
 @irdl_op_definition
+class AccKernelsOp(IRDLOperation):
+    """An OpenACC kernels region around ``body``: the compiler parallelizes
+    the body, e.g. a whole-array assignment, on the device.
+
+    Emits::
+
+        !$acc kernels present(...)
+        <body>
+        !$acc end kernels
+
+    The directive lines are GPU-build only; ``body`` is emitted in every
+    build, so a CPU build runs it on the host. ``present_arrays`` are the
+    values asserted to be on the device (SSA values, as for AccDataBeginOp);
+    with none, the clause is omitted. OpenMP equivalent: OmpTargetOp.
+    """
+
+    name = "ccpp_utils.acc_kernels"
+    present_arrays = var_operand_def()
+    body = region_def("single_block")
+
+    traits = traits_def(NoTerminator())
+
+    def __init__(self, body_ops: list, present=None):
+        super().__init__(
+            operands=[list(present or [])],
+            regions=[Region([Block(list(body_ops))])],
+        )
+
+@irdl_op_definition
+class OmpTargetOp(IRDLOperation):
+    """An OpenMP target region around ``body``, the OpenMP equivalent of
+    AccKernelsOp.
+
+    Emits::
+
+        !$omp target
+        <body>
+        !$omp end target
+
+    Printed unguarded, like the other OpenMP directive ops. Variables
+    already mapped (e.g. by OmpTargetEnterDataOp) are used in place. Unlike ``acc kernels`` the region is not work-shared, so a
+    whole-array assignment runs on one device thread: correct, but slow for
+    large arrays.
+    """
+
+    name = "ccpp_utils.omp_target"
+    body = region_def("single_block")
+
+    traits = traits_def(NoTerminator())
+
+    def __init__(self, body_ops: list):
+        super().__init__(regions=[Region([Block(list(body_ops))])])
+
+@irdl_op_definition
 class OmpTargetDataBeginOp(IRDLOperation):
     """Emit !$omp target data map(tofrom:...) map(alloc:...) directive.
 
@@ -2924,6 +2978,40 @@ class UnitWriteBackOp(IRDLOperation):
 
 
 @irdl_op_definition
+class UnitAssignOp(IRDLOperation):
+    """Assign a unit-converted value, with no allocation or deallocation.
+
+    Represents, e.g. for operation "mul" and factor "0.01"::
+
+        dest = source * 0.01_kind_phys
+
+    The factor takes dest's kind. Used where the assignment must sit apart
+    from the allocation, e.g. inside an AccKernelsOp so it runs on the
+    device: the forward conversion (dest = the UnitConvertOp temporary)
+    and the write-back (dest = the original variable).
+    """
+
+    name = "ccpp_utils.unit_assign"
+
+    dest      = operand_def()
+    source    = operand_def()
+    operation = prop_def(StringAttr)   # "add" | "sub" | "mul"
+    factor    = prop_def(StringAttr)   # unsigned real literal
+
+    def __init__(
+        self,
+        dest:   "SSAValue | IRDLOperation",
+        source: "SSAValue | IRDLOperation",
+        operation: str,
+        factor: str,
+    ):
+        super().__init__(
+            operands=[dest, source],
+            properties=_unit_conversion_props("UnitAssignOp", operation, factor),
+        )
+
+
+@irdl_op_definition
 class KindWriteBackOp(IRDLOperation):
     """Write a kind-converted value back to the original host variable.
 
@@ -3384,6 +3472,8 @@ CCPPUtils = Dialect(
         AccEnterDataOp,
         AccExitDataOp,
         AccParallelOp,
+        AccKernelsOp,
+        OmpTargetOp,
         OmpTargetDataBeginOp,
         OmpTargetDataEndOp,
         OmpTargetUpdateFromOp,
@@ -3450,6 +3540,7 @@ CCPPUtils = Dialect(
         ArrayConstructorExprOp,
         UnitConvertOp,
         UnitWriteBackOp,
+        UnitAssignOp,
         RowMajorConvertOp,
         RowMajorWriteBackOp,
         VerticalFlipOp,

@@ -19,7 +19,6 @@ measured data, and will drift as items are reassessed.
 | ID | Estimate | Size |
 |---|---|---|
 | `task28-stage5-fanout` | 1-3 days | S |
-| `framework-src-resolution-unify` | 2-4 days | S |
 | `eamxx-suite-coverage-checker` | 1-3 days | S |
 | `chost-thread-safety` | 3-6 days | S-M |
 | `eamxx-phaseB-deviceptr` | 3-6 days | S-M |
@@ -59,7 +58,7 @@ measured data, and will drift as items are reassessed.
 | `package-shared-state-per-suite` | <1 day (narrow the warning in `package_scope.py`, note at `--verbose 2` otherwise, a unit test) | XS |
 | `cam-autogen-repeat-generation` | <1 day (fix and regression test done locally; open the upstream PR) | XS |
 | `gpu-ci` | 10-20 days engineering (once a GPU runner is chosen -- the infrastructure decision itself is unquantifiable) | M-L |
-| `gpu-conversion-residency` | 2-5 days (after `xdsl-upgrade`) | S-M |
+| `gpu-conversion-residency` | 2-3 days (remaining: suite-boundary unit conversions with their syncs, kind casts, vertical flips; no CAM-SIMA suite needs them yet) | S |
 | `xdsl-upgrade` | 2-5 days, depending on API changes | S-M |
 | `constituent-group-entry-host-current` | 1-2 days (flag through `emit_coalesced_updates` and its callers, set by gpu_data_pass from the host cap's group syncs; tests; cap_oracle; GPU regression) | XS |
 | `constituent-residency-across-groups` | 2-4 days (audit of the host code between groups; span-based enter/exit in the host cap; tests; cap_oracle; GPU regression; perf run) | S |
@@ -71,9 +70,9 @@ measured data, and will drift as items are reassessed.
 | `pumas-proc-rates-allocate-once` | 1-3 days (lazy allocate in the run or an init dimension, `inout` intent, device copies with the allocation, recapture, CPU/GPU replay and PUMAS GPU test) plus ESCOMP/PUMAS review; first a profile showing it matters | XS-S |
 | `pumas-refl-single-division-upstream` | <1 day plus PUMAS review (one-file PR, submodule bump) | XS |
 | `zm-convr-init-gathered-outputs` | <1 day plus review (6 lines, regression run) | XS |
-| `wv-sat-goffgratch-point-matches-vector` | ~0.5 day code plus new baselines on every compiler (CPU + GPU regressions) and the atmospheric_physics review; answer-changing, its own PR | XS |
+| `wv-sat-goffgratch-point-matches-vector` | code done; left: upstream PR (kit ready) and reverting 5 testmod tolerances after CAM regenerates its snapshots | XS |
 | `gpu-port-gw-orographic` | cam4 done (CHANGELOG.md L16284); cam7 sources left: 8-15 days (four schemes as column kernels on `gw_drag_prof_column`, their fixer/flux helpers per column, `pint` interfaces, gw_cam7 recapture + replays CPU+GPU, gw_cam7 GPU FPHYStest) | M |
-| `gpu-kernel-launch-reduction` | qsat, tropopause, hack and RTE checks done; left: kernel merging within schemes (deferred by the user until the next nsys trace shows which schemes are launch-bound; ~2-3 days for compute_cloud_fraction / hb exchange / gas-optics pre / rrtmgp_inputs / ZM, est. ~0.1 s/day) | XS-S |
+| `gpu-kernel-launch-reduction` | qsat, tropopause, hack and RTE checks done; left (perf29, 2026-11-28): design (`gpu_launch_overhead_design.md`) then per-scheme `async` + one wait (~0.5 day/scheme), persistent temporaries, kernel merging (~2-3 days for compute_cloud_fraction / ZM / hb exchange / gas-optics pre / rrtmgp_inputs); est. clean saving ~0.5-1 s/day of ~1.9 s overhead | S |
 | `gpu-cap-present-regions` | option 3 only (options 1-2 done 2026-11-20): `default(present)` in the ported schemes, scheme by scheme with replays, after residency is guaranteed; not sized | - |
 | `gpu-widen-column-kernels` | 3.5-4.5 days in three pieces, each bit-for-bit and replay-checked: `qneg` collapse(3) + atomic stats (0.5), `diffuse_tracers` columns x constituents (1), McICA KISS jump-ahead (2-3, exhaustive integer unit test first); est. ~0.23 s/day of rank-0 kernel time | S |
 | `gpu-async-queues` | idea, not planned: first an nsys gap analysis (idle GPU time inside vs between scheme data regions, scheme entry-region enter/wait/exit counts), ~0.5 day; the work itself depends on option 3 of `gpu-cap-present-regions` | - |
@@ -81,10 +80,11 @@ measured data, and will drift as items are reassessed.
 | `aerosol-objects-as-scheme-arguments` | decision first (upstream: atmospheric_physics + CAM-SIMA aerosol owners); then ~3-5 days: BAM aerosol data as plain array arguments of `ndrop_bam_ccpp` / `nucleate_ice_ccpp` via an interstitial, recapture, replays; prerequisite for their replays and GPU ports | S |
 | `gpu-history-accumulate` | stages 1-2 done and verified (CHANGELOG.md L16939), RRTMGP diagnostics done (L16997); left: commits, full `aux_sima_gpu`, upstream PRs | XS |
 | `device-capable-host-routines` | 1-2 days (host-supplied list of device-capable routines as a neutral input; classify dummies passed unmodified only to them as `device_capable`; unit tests; cap_oracle on every diagnostics scheme) | XS |
-| `resident-physics-state` | 7-12 days (inventory ~1, xdsl-ccpp ~1-2, CAM-SIMA residency + boundary syncs ~4-6, optional derived state on the device ~2-3; plan `CAM-SIMA.xdsl-ccpp/resident_physics_state_plan.md`) | M |
+| `gpu-dycore-boundary-residency` | deferred until the dycore runs on the GPU; then ~4-6 days (dycore state, derived state, constituents whole-run resident, boundary syncs gone; tracer-data interpolation on the device) | M |
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
 | `gwd-orographic-kernel-stack` | 1-3 days (find what in `gw_drag_prof_column`'s call chain needs per-thread stack -- callee automatic arrays or spills, `-Minfo`/PTX local-memory per function; restructure; capture replay CPU+GPU; GPU regression; perf `nsys_mem` to confirm the reservation drops) | S |
+| `capgen-free-build` | 0.5-1 day (remaining: generated-output identity on all case configurations ~0.5, remove the deprecated `--framework-src-dir` later; then gnu/nvhpc CPU + nvhpc GPU regressions and the examples' ctest) | S |
 | `host-caller-device-callee-audit` | 1-2 days (read every direct call from a host scheme to a GPU-ported scheme -- rk_stratiform -> compute_cloud_fraction, clubb -> hb_pbl_dependent_coefficients, kessler driver -- and check each argument the caller changes on the host; fix as in bretherton_park_diff; GPU tests of the affected suites) | XS |
 | `gpu-port-bretherton-park` | ~8-12 days (like `zm_convr`): `caleddy` + helpers as per-column routine-seq code with per-column work arrays (bulk), `trbintd` and driver loops, device-to-device calls into the ported diffusion solver; replays (`capture_uw_vdiff`), uw_vdiff GPU subset. replay c13a; CAM5 / vdiff_bretherton_park only (re-sized 2026-11-20, was 10-20 days L) | M |
 | `cloud-sedimentation-cfint2-error-column` | <1 day if revisited (store the first failing level per column on the device, pick on the host; rk_stratiform replays CPU+GPU); only if the old message matters | XS |
@@ -218,7 +218,6 @@ separately), CHANGELOG.md L5850.
 | ID | Item | Notes | Archive |
 |---|---|---|---|
 | `suite-state-full-match` | Full capgen-v1 `ccpp_suite_state` match (integer-enum allocatable array + dedicated alloc/dealloc subroutines) | L; was deferred until after task #28 — task #28's Stages 1-4 are now done (archive L6148), so this is unblocked | L6148 |
-| `framework-src-resolution-unify` | `ccpp_datatable.py` now has three separate, inconsistent code paths deciding where a "framework" Fortran file comes from | S; found 2026-10-18 while fixing a real cam-host build failure for scheme-io-capture (see below) | -- |
 | `derecho-false-run-pass` | CIME reports `RUN PASS` for CAM runs that aborted; past regression counts were overstated | XS (tooling done; fixed upstream in cime6.6.2; CAM-SIMA #575 to update the pin); found 2026-10-21 (see below) | -- |
 | `nlcomp-multitape-duplicate-namelist` | NLCOMP FAILs on every compare run of `FKESSLER se_cslam_multitape` because CIME's namelist parser rejects the repeated `hist_file_config_nl` group, so real namelist changes in that test go unnoticed | XS; found 2026-11-18 (xdsl98; failing since at least xdsl73gpu) | -- |
 | `zm-number-concentration-compiler-diffs` | zm FPHYStest on intel differs from the gnu snapshot only in the hydrometeor number concentrations, cloud liquid number by up to 1.4e-6 (relative) -- too large for the user to accept as rounding | S; found 2026-11-09 (xdsl76i); may be a real defect that feeds into other fields later; same pattern in MCSP: `mcsp-number-concentration-compiler-diffs` | -- |
@@ -241,38 +240,7 @@ separately), CHANGELOG.md L5850.
 
 **ID: `xml-unknown-element-silent-drop`. Resolved (2026-10-20)** — `frontend/ccpp_xml.py` now raises `ValueError` for any unhandled suite-XML element (`<time_split>`/`<process_split>`/`<subcol>` or a typo); capgen-v1's own copy of the bug remains upstream.
 
-**`framework-src-resolution-unify`** -- found while diagnosing a real
-CAM-SIMA build failure (`Cannot open module file 'ccpp_capture_mod.mod'`)
-for the `scheme-io-capture` backlog item: `ccpp_datatable.py` resolves
-"which Fortran framework files does this build need, and from where" via
-three separate mechanisms, not one. (1) The non-`cam_host` path
-(`_resolve_framework_f90_files()`/`_FRAMEWORK_F90_FILES`) pulls
-`ccpp_constituent_prop_mod.F90`/`ccpp_scheme_utils.F90` from xdsl_ccpp's
-own internal `_FRAMEWORK_SRC_DIR` (`xdsl_ccpp/framework_src/`). (2) The
-`cam_host=True` path (`_REAL_FRAMEWORK_F90_FILES`) pulls a *different*,
-larger set of same-named files from an entirely separate, externally-
-supplied `framework_src_dir` -- confirmed directly to be the real
-upstream `NCAR/ccpp-framework` git submodule CAM-SIMA vendors, whose
-`ccpp_scheme_utils.F90`/`ccpp_constituent_prop_mod.F90` have genuinely
-different APIs from xdsl_ccpp's own same-named files (confirmed via a
-real diff, not assumed). (3) A third, newly-added one-off block (this
-session, fixing the build failure above) pulls `ccpp_capture_mod.F90`
-specifically from `_FRAMEWORK_SRC_DIR` *even when* `cam_host=True`,
-because that file is xdsl_ccpp's own and will never exist in the real
-upstream submodule path (2) resolves against. Three lookups, two
-different source directories, overlapping but not shared logic, and
-every future xdsl_ccpp-only framework file added under `cam_host=True`
-will need its own one-off block like (3) unless this is unified first.
-A cleaner design: one table mapping each logical framework file to
-*which* source directory it comes from (xdsl_ccpp's own package vs. the
-real external submodule), resolved and validated by one function instead
-of three. Confirmed real and current, not hypothetical -- this is what
-made diagnosing the `scheme-io-capture` build failure take real
-investigation instead of being obvious from reading the code once.
-
-Update 2026-11-24 (backlog review): the one-off block now sources two files
-(`ccpp_capture_mod.F90`, `ccpp_capture_constituents_mod.F90`); the three
-lookups are still in `ccpp_datatable.py` (L55/63/375).
+**ID: `framework-src-resolution-unify`. Resolved (2026-11-28)** -- one bundled list, `framework_src` only (`capgen-free-build` step E); CHANGELOG.md L17538.
 
 **`derecho-false-run-pass`** -- on Derecho, TestStatus says `RUN PASS` for a
 CAM run that aborted after writing its first history file. Two causes:
@@ -2017,6 +1985,20 @@ nothing in CI ever executes generated OpenACC: the gnu/intel jobs ignore
   directive) works only because the scheme's clause is present-or-copy
   (`copyin`) and `dpdry` is read-only on the device. Latent risk if the clause
   becomes `present`.
+  Update 2026-11-28: per-call unit conversions done (CHANGELOG
+  "gpu-conversion-residency: per-call unit conversions on the device"):
+  `GPUDataPass` creates the temporary on the device and converts (and writes
+  back) in an `acc kernels` / `omp target` region at the call, with local ops,
+  not xDSL's `acc` dialect (`xdsl-upgrade` not needed). cam4's `dpdry` no
+  longer goes through the host. Remaining, none used by a CAM-SIMA suite:
+  (1) a conversion every scheme shares is done once at the suite-function
+  boundary on the host, and the GPU syncs then target the suite dummy, not
+  the temporary the schemes see -- with mixed host/device schemes a host
+  scheme reads a stale temporary; fix by marshaling per call when a device
+  scheme uses the standard name, or by moving the syncs to the temporary
+  (per-call changes CPU answers for inout args: a round trip per call);
+  (2) kind casts (`KindCastOp`) and vertical flips (`VerticalFlipOp`) of
+  device args still run on the host.
 - `xdsl-upgrade` — **Move the xDSL pin from 0.56.1 to 0.74.0**
   (`pyproject.toml`). 0.64.0+ ships a full port of MLIR's OpenACC dialect
   (`acc.parallel`/`kernels`/`loop`, `acc.data`/`enter_data`/`exit_data`/
@@ -2477,31 +2459,18 @@ Supporting items (not tracked elsewhere):
   regression).
   Update 2026-11-24 (backlog review): committed as ecde9bb on `xdsl-support`
   (now inside an acc loop); only the upstream PR is left.
-- `wv-sat-goffgratch-point-matches-vector` — **Make the per-point
-  Goff-Gratch forms match the vector forms (answer-changing).** Added
-  2026-11-20 (from `compute_cloud_fraction`'s `cldfrc_ice` branch, which
-  can't move to per-point device calls bit-for-bit). In atmospheric_physics
-  `to_be_ccppized/wv_sat_methods.F90` (already upstream, `fb23338`):
-  `GoffGratch_svp_water` uses `log10(tboil/t)`, `GoffGratch_svp_water_vect`
-  uses `log_tboil - log10(t(i))`; `GoffGratch_svp_ice_vect` uses a `parameter`
-  `log_param = log10(6.1071_r8)` and the per-point form calls `log10` at run time.
-  MurphyKoop and Bolton already match. PUMAS uses the vector form
-  (`micro_pumas_v1.F90:104`), the cam4 schemes the per-point one.
-  User decision 2026-11-20: option 1, per-point takes the vector expressions,
-  as a **single change in its own PR**, nothing else in it.
-  Change: module `log_tboil`, set in `wv_sat_methods_init`, added to the
-  `declare create`/`update device` lists; both water forms use it; `log_param`
-  at module scope for both ice forms. Answer impact: roundoff wherever the
-  per-point water form runs (cam4 everywhere, incl. the GPU `qsat_line`
-  kernels); vector callers (PUMAS) unchanged. Verify: CPU regressions on
-  gnu/intel/nvhpc with new baselines, GPU vs the new nvhpc CPU baseline
-  (bit-for-bit), and FPHYStest snapshot checks against the CAM snapshots
-  (check that CAM's copy of `wv_sat_methods` also comes from atmos_phys,
-  or note the mismatch in the PR). Issue draft:
-  `issue_goffgratch_vect_point.md` (session scratchpad, 2026-11-20).
-  Would allow a per-point, device-resident `cldfrc_ice` branch in
-  `compute_cloud_fraction`; no longer needed for the `t` pull, which a
-  `.meta` mark removed (CHANGELOG.md L17099).
+- `wv-sat-goffgratch-point-matches-vector` — **Per-point Goff-Gratch uses
+  the vector expressions (answer-changing).** Done and verified 2026-11-28
+  (CPU gnu/intel/nvhpc new baselines, GPU 35/35 bit-for-bit) -- CHANGELOG.md L17656.
+  Open:
+  1. Upstream PR to ESCOMP atmospheric_physics, when the user is ready
+     (kit: `CAM-SIMA.xdsl-ccpp/upstream_prs/goffgratch/`).
+  2. Once CAM's snapshots are regenerated with this change: revert the five
+     temporary snapshot tolerances in CAM-SIMA testmods (18280b0) to 2e-15 --
+     `outfrq_zm_derecho`, `outfrq_mcsp_derecho` (1e-5),
+     `outfrq_rk_stratiform_derecho` (1e-9, plus its
+     `cross_compiler_min_difference`), `outfrq_uw_vdiff_derecho`,
+     `outfrq_microp_aero_bam_derecho` (1e-9).
 - **ID: `capture-gpu-status-own-kernels`. Resolved (2026-11-11)** -- CHANGELOG.md L14950.
 - **ID: `gpu-port-hack-convect-shallow`. Resolved (2026-11-11)** -- CHANGELOG.md L14909.
 - **ID: `gpu-port-zm-convr`. Resolved (2026-11-18)** -- CHANGELOG.md L15944.
@@ -2514,7 +2483,7 @@ Supporting items (not tracked elsewhere):
   `gpu-constituent-view-copy-regions`). Status 2026-11-21: scheme batch
   done (xdsl118gpu 10/10), generator batch done incl. the constituent-view
   rule (xdsl119gpu 7/7 for the rule; full GPU regression xdsl120gpu
-  pending); left: `compute_cloud_fraction` (after the wv-sat PR). Replays check a scheme's numerics
+  pending); left: `compute_cloud_fraction` (unblocked 2026-11-28). Replays check a scheme's numerics
   CPU vs GPU from driver data; they cannot see the cap (syncs, residency,
   regions) or a host caller of a ported scheme. So:
   1. **Scheme batch** -- replays per item as it is done, then one GPU subset
@@ -2523,8 +2492,8 @@ Supporting items (not tracked elsewhere):
      - unused args removed (replays of the touched schemes; their drivers
        need regeneration or a hand patch since the interfaces change;
        `cap_oracle diff`: only the listed `update self` lines go);
-     - `compute_cloud_fraction` qsat on the device: deferred until
-       `wv-sat-goffgratch-point-matches-vector` (2026-11-20);
+     - `compute_cloud_fraction` qsat on the device: unblocked 2026-11-28
+       (`wv-sat-goffgratch-point-matches-vector` done);
      - hack `pdel` (replay);
      - `diffuse_horizontal_momentum` timestep_init kernel (replay if the
        capture covers that phase, else the regression);
@@ -2547,7 +2516,7 @@ Supporting items (not tracked elsewhere):
 - `gpu-cam4-unused-device-args` — **Resolved (2026-11-21)** -- CHANGELOG.md L16629, L16750.
 - `gpu-cam4-host-uses-in-device-schemes` — **Resolved (2026-11-24)** -- CHANGELOG.md L17099 (last piece; earlier L16727, L16704, L16629).
 - **ID: `odv-col-aod-device-write`. Resolved (2026-11-24)** -- CHANGELOG.md L17052.
-- `tracer-data-device-interpolation` — **Resolved (2026-11-24, `zi` fix; device interpolation deferred by the user)** -- CHANGELOG.md L17074.
+- `tracer-data-device-interpolation` — **Resolved (2026-11-24, `zi` fix; device interpolation deferred by the user)** -- CHANGELOG.md L17074. Reconfirmed 2026-11-28: now part of `gpu-dycore-boundary-residency` (plan `CAM-SIMA.xdsl-ccpp/tracer_data_device_plan.md`).
 - `gpu-cam4-host-scheme-syncs` — **Resolved (2026-11-21)** -- CHANGELOG.md L16704, L16750.
 - `gpu-run-local-suite-owned-alloc` — **RRTMGP's per-call scratch arrays
   are allocated and created on the device every step.** Added 2026-11-20
@@ -2739,6 +2708,26 @@ Supporting items (not tracked elsewhere):
   (after the qsat change); merging within schemes plausibly ~300. Test:
   replays CPU+GPU per scheme, GPU subset regression vs the CPU baseline,
   nsys perf run for the counts.
+  Update 2026-11-28 (perf29, the "next nsys trace"; after
+  `resident-physics-state`): the GPU schemes spend 89% of their CPU time in
+  the OpenACC/CUDA runtime (3.23 of 3.61 s/day, rank 0) against 1.37 s of
+  kernels. Rank 0, run phase, per day: 27,051 compute constructs (~560/step),
+  25,000 scheme data regions (`create` of per-call temporaries: 51,515
+  present-table inserts, 99 device allocations), 57,681 waits (host 2.59 s:
+  every construct blocks until its kernel ends). Host time 2.60 s compute
+  constructs + 1.34 s scheme data regions (27 us each) + 1.15 s caps (419 us,
+  the transfers of `gpu-dycore-boundary-residency`); overhead over kernel time
+  3.8 s profiled, ~1.9 s clean (perf28 physics 3.31 s mean). Top files by
+  constructs/day: compute_cloud_fraction 1,764 (12 sites),
+  physics_tendency_updaters 1,519, mo_rte_util_array 1,307, zm_convr 1,225
+  (25 sites), tropopause_find 1,182, mo_gas_concentrations 848,
+  diffusion_solver 833. Script: `/glade/work/dennis/cam_sima_perf/perf29_launch_overhead.py`.
+  Scope widens with this: the waits, not the launches, are now most of the
+  host time, so `async` (one queue per scheme call, one `wait` at its end)
+  is in scope; and per-call `create` regions of temporaries. compute_cloud_fraction's
+  per-point `cldfrc_ice` branch is unblocked (`wv-sat-goffgratch-point-matches-vector`
+  done 2026-11-28).
+  Design: `CAM-SIMA.xdsl-ccpp/gpu_launch_overhead_design.md`.
 - `gpu-port-gw-orographic` — **GPU port of the gravity wave drag schemes.**
   Added 2026-11-05. **cam4 part done 2026-11-19** (`prepare_profiles`,
   `orographic`, shared `gw_drag_prof_column` / `gw_diffusion` column routines,
@@ -2791,6 +2780,39 @@ Supporting items (not tracked elsewhere):
   from its callees (automatic arrays) or spills -- not yet identified. Then the
   next kernel sets the reservation, so check_energy_chng follows. Report:
   `/glade/work/dennis/cam_sima_perf/perf27.md`.
+  Findings (2026-11-25, `cuobjdump -res-usage` on the perf27 `cesm.exe` and objects;
+  read-only):
+  - Per-thread stack frame (bytes) of the largest kernels: gravity wave drag
+    orographic L358 **5,664** (255 registers, the maximum); `check_energy_chng`
+    `timestep_init` L125 3,024 and `run` L311 2,768 (254 registers); vertical
+    diffusion horizontal momentum 1,232, tracers 944, dse 896. Frame x max
+    resident threads (~221k on an A100) ~1.25 GB matches the 1,316 MiB nsys
+    reservation.
+  - The device routines in the call chain have no local arrays and report
+    STACK 0 themselves (`gw_drag_prof_column`, `gw_ediff_column`,
+    `gw_diff_tend_column[_3d]`, `fin_vol_decomp_column`,
+    `fin_vol_left_div_column`): the frame belongs to the kernel.
+  - Likely cause (inferred, not confirmed by compiler output): array
+    descriptors. The kernel calls `gw_drag_prof_column` per column with 38
+    arrays to assumed-shape dummies; nvfortran builds a descriptor per array
+    argument in the caller's frame, per thread (5,664 / 38 ~ 150 bytes each).
+    `check_energy_chng`'s kernels call `hydrostatic_energy_column` with ~25
+    array dummies (2.8-3.0 KB): same pattern.
+  - Confirm first: one GPU build with `-gpu=ptxinfo` for
+    `gravity_wave_drag_orographic.F90` and `gw_common.F90` (stack frame and
+    spill bytes per kernel), or a trial of option 3 below and `cuobjdump` on
+    the new executable.
+  - Fix options: (1) explicit-shape dummies (address only, no descriptor) --
+    risky: the scheme's arrays are assumed-shape cap sections, so the compiler
+    may create copies (stale device copy, `reference_explicit_shape_dummy_gpu`);
+    (2) inline the column routine into the kernel -- safe, but
+    `gw_drag_prof_column` is shared by all gravity wave schemes (cam7 ridge,
+    convection, frontogenesis); (3) split the call into smaller kernels
+    (drag profile, then diffusion), each passing fewer arrays -- the
+    reservation follows the largest kernel.
+  - Saving (inferred): gravity wave drag alone ~3.3 GB per GPU (to the
+    check_energy level); with check_energy too, down to the vertical diffusion
+    level (~0.3 GB per rank), ~6 GB per GPU of the ~22 GB peak.
 - `rrtmgp-sw-lw-object-lifetimes` — **Free the SW RRTMGP objects before the
   LW calculation; allocate the LW objects after the SW one.** Added 2026-11-25
   (user; GPU memory, see `suite-data-footprint-report`). In `suite_cam4.xml`
@@ -2812,17 +2834,45 @@ Supporting items (not tracked elsewhere):
   (~0.9-1.6 GB per A100) if radiation sets the peak -- check with perf27
   (`nsys_mem`) first; bit-for-bit (only lifetimes move). Related, larger:
   column chunking of RRTMGP (every g-point array scales with columns per call).
-- `resident-physics-state` — **Keep physics state on the GPU across time steps.**
-  Added 2026-11-24. Plan: `CAM-SIMA.xdsl-ccpp/resident_physics_state_plan.md`.
-  perf26 nsys (rank 0): the host cap and the dycore coupling's direct
-  `qneg`/`geopotential_temp` calls move 6.1 GB/day; the floor with a CPU
-  dycore is ~0.7-1.1 (coupler ~0.05, constituents and dycore state once each
-  way per step). Host time in those constructs ~2.5 s/day (inferred upper
-  bound on the saving). Design: CAM-SIMA declares its device variables in host
-  metadata (registry attribute), creates them at allocation and syncs at its
-  own boundaries (d_p/p_d coupling, import/export, restart, snapshot
-  read/check); host `memory_space = device` makes the cap emit `present` only,
-  with no per-step enter/exit and no constituent step syncs.
+- `resident-physics-state` — **Resolved (closed 2026-11-28)** -- groups A, B, D, E, minor items 1-4 done; C, F and tracer interpolation moved to `gpu-dycore-boundary-residency`; perf28/perf29 results CHANGELOG.md L17597.
+- `gpu-dycore-boundary-residency` — **Keep the dycore state and the constituents on
+  the GPU once the dycore runs there.** Added 2026-11-28 (deferred parts of
+  `resident-physics-state`, user decisions 2026-11-24/25/28). Groups C (dycore
+  and derived state: `u`, `v`, `T`, pressures, `omega`, `phis`, `exner`,
+  `zi`, ...), F (`lc_constituent_array`) and `tracer-data-device-interpolation`
+  (plan `CAM-SIMA.xdsl-ccpp/tracer_data_device_plan.md`). perf29 (rank 0):
+  constituents 2.13 GB/day (4 copies each way per step, one around each group
+  call; 0.63 s/day host time), dycore + derived state 0.68, the dycore's direct
+  `qneg`/`geopotential_temp`/`update_dry_static_energy` calls 1.0 GB/day.
+  Design is in `resident_physics_state_plan.md` (host declares the array
+  resident, no constituent step syncs). Pitfalls: those direct calls read a
+  present device copy (the 2026-11-12 cam4 SE/MPAS NaNs); the
+  constituent array has host aliases (aerosol state objects, MUSICA first-step
+  init, default values in `phys_comp.F90`). Not done meanwhile: within-step
+  constituent residency (~0.4-0.5 s/day, would be removed again; user
+  2026-11-28).
+- `capgen-free-build` — **xdsl_ccpp CAM-SIMA builds use no part of
+  ccpp_framework.** Added 2026-11-25. User: xdsl_ccpp must be "a complete drop
+  in replacement for the existing capgen ... no lingering capgen
+  dependencies". Found when CAM-SIMA's `gen_registry` (ccpp_framework's
+  `parse_metadata_file`) rejected `memory_space` in hand-written host `.meta`
+  (`physics_grid.meta` etc.), blocking `resident-physics-state` item 4 (host
+  statics `lat_deg`, `thermodynamic_active_species_{liq,ice}_idx`,
+  `tropp_p_loc`). Remaining ccpp_framework uses in an xdsl_ccpp build:
+  - `src/data/generate_registry_data.py`: done (steps B and A, 2026-11-28);
+    only the capgen metadata reader imports ccpp_framework, on first use.
+  - `cime_config/cam_autogen.py`: scheme discovery and the datatable report
+    done (steps C, D, 2026-11-28: `py_api.metadata_table_names`,
+    `py_api.datatable_report`) and its ccpp_framework imports capgen-only
+    (step F) and no longer passes `--framework-src-dir` (step E: the framework
+    Fortran sources are xdsl_ccpp's bundled copies only). Left: remove the
+    deprecated `ccpp_dsl --framework-src-dir` after a release.
+  - Generic helpers: done (step A, CHANGELOG `capgen-free-build` step A,
+    2026-11-28).
+  - Guard: done (step F, 2026-11-28; CAM-SIMA `test_capgen_free_guard.py`).
+  Verify: CAM-SIMA Python tests; old-vs-new identity of every generated file
+  (registry, init/restart writers, namelist readers, caps) on all distinct case
+  configurations; gnu + nvhpc CPU and nvhpc GPU regressions.
 - `gpu-history-accumulate` — **Accumulate history fields on the GPU.**
   Added 2026-11-08. **A full design project (user, 2026-11-10), not
   GPU-optimization work:** the history buffers' redesign needs its own
