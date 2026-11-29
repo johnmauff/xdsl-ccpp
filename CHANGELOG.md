@@ -17652,3 +17652,43 @@ OpenACC/CUDA runtime (launch and synchronization) against 1.34 s/day of GPU
 kernels -- BACKLOG `gpu-kernel-launch-reduction` (update 2026-11-28).
 
 Reports: `/glade/work/dennis/cam_sima_perf/perf28.md`, `perf29.md`.
+
+## `wv-sat-goffgratch-point-matches-vector`: per-point Goff-Gratch uses the vector expressions (2026-11-28)
+
+Answer-changing, on its own (user, 2026-11-20 and 2026-11-28: done before
+`gpu-kernel-launch-reduction` so later work verifies bit-for-bit against one
+new baseline). atmospheric_physics `xdsl-support` c212a9f, pinned by CAM-SIMA
+`xdsl-ccpp-adapter` 8ee4afa; testmod tolerances 18280b0.
+
+`to_be_ccppized/wv_sat_methods.F90`: `GoffGratch_svp_water` computed
+`log10(tboil/t)`, the vector form `log_tboil - log10(t)`; the per-point ice form
+called `log10(6.1071)` at run time, the vector form used a `parameter`. Now a
+module `log_tboil` (set in `wv_sat_methods_init`, in the `declare create` /
+`update device` lists) serves both water forms, and a module `log_param` both
+ice forms. Roundoff wherever the per-point form runs (cam4 schemes, incl. the
+GPU `qsat_line` kernels); vector callers (PUMAS) unchanged.
+
+Verification (CPU vs the 20261122 tags, new tags `20261128-8ee4afa-{gnu,intel,nvhpc}`
+under `/glade/work/dennis/cam_sima_baselines`):
+- xdsl147g/i/n: the changed set is the same on all three compilers --
+  analy_ic_cam4 x2, se_cam4 x5, Hack, HB vdiff, MCSP (not gnu), microp_aero BAM,
+  RK stratiform, UW vdiff, ZM; every other test bit-for-bit.
+- CAM's snapshots were made with the old expression (CAM compiles the same
+  atmos_phys file; cam_development pins atmos_phys0_34_004), so five snapshot
+  checks stopped at their own-compiler tolerance (2e-15): ZM (gnu, 1.4e-9),
+  MCSP (intel, 1.7e-6), RK stratiform (gnu, intel, 1.2e-11), UW vdiff (gnu,
+  2.6e-10), microp_aero BAM (gnu, 5.4e-13). Temporary testmod tolerances
+  (user, 2026-11-28): ZM, MCSP `min_difference = 1e-5`; RK stratiform, UW
+  vdiff, microp_aero BAM `1e-9` (RK stratiform also
+  `cross_compiler_min_difference = 1e-9`). Hack (report-only check) shows
+  2.9e-4 relative at one point in step 1: a small temperature tendency where
+  shallow convection's outcome shifted (temperature itself 2.2e-8).
+- xdsl148g/i/n: the stopped tests rerun with `tests=` into the new tags (pass).
+- xdsl147gpu (compare 20261128-8ee4afa-nvhpc): 35/35 GPU bit-for-bit with the
+  nvhpc CPU baseline, incl. every changed test and the new DEBUG PUMAS GPU test
+  (`SMS_D_Ln2 ... outfrq_pumas_derecho_gpu`, aux_sima_gpu). Build 37.6 min with
+  8 slots (write_psubmit default now 12, longest first).
+
+Upstream: not opened (user, 2026-11-28). PR kit (patch against ESCOMP `main`,
+commit message, issue, PR text, steps):
+`CAM-SIMA.xdsl-ccpp/upstream_prs/goffgratch/`.

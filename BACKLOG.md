@@ -70,7 +70,7 @@ measured data, and will drift as items are reassessed.
 | `pumas-proc-rates-allocate-once` | 1-3 days (lazy allocate in the run or an init dimension, `inout` intent, device copies with the allocation, recapture, CPU/GPU replay and PUMAS GPU test) plus ESCOMP/PUMAS review; first a profile showing it matters | XS-S |
 | `pumas-refl-single-division-upstream` | <1 day plus PUMAS review (one-file PR, submodule bump) | XS |
 | `zm-convr-init-gathered-outputs` | <1 day plus review (6 lines, regression run) | XS |
-| `wv-sat-goffgratch-point-matches-vector` | ~0.5 day code plus new baselines on every compiler (CPU + GPU regressions) and the atmospheric_physics review; answer-changing, its own PR | XS |
+| `wv-sat-goffgratch-point-matches-vector` | code done; left: upstream PR (kit ready) and reverting 5 testmod tolerances after CAM regenerates its snapshots | XS |
 | `gpu-port-gw-orographic` | cam4 done (CHANGELOG.md L16284); cam7 sources left: 8-15 days (four schemes as column kernels on `gw_drag_prof_column`, their fixer/flux helpers per column, `pint` interfaces, gw_cam7 recapture + replays CPU+GPU, gw_cam7 GPU FPHYStest) | M |
 | `gpu-kernel-launch-reduction` | qsat, tropopause, hack and RTE checks done; left (perf29, 2026-11-28): design (`gpu_launch_overhead_design.md`) then per-scheme `async` + one wait (~0.5 day/scheme), persistent temporaries, kernel merging (~2-3 days for compute_cloud_fraction / ZM / hb exchange / gas-optics pre / rrtmgp_inputs); est. clean saving ~0.5-1 s/day of ~1.9 s overhead | S |
 | `gpu-cap-present-regions` | option 3 only (options 1-2 done 2026-11-20): `default(present)` in the ported schemes, scheme by scheme with replays, after residency is guaranteed; not sized | - |
@@ -2459,55 +2459,18 @@ Supporting items (not tracked elsewhere):
   regression).
   Update 2026-11-24 (backlog review): committed as ecde9bb on `xdsl-support`
   (now inside an acc loop); only the upstream PR is left.
-- `wv-sat-goffgratch-point-matches-vector` — **Make the per-point
-  Goff-Gratch forms match the vector forms (answer-changing).** Added
-  2026-11-20 (from `compute_cloud_fraction`'s `cldfrc_ice` branch, which
-  can't move to per-point device calls bit-for-bit). In atmospheric_physics
-  `to_be_ccppized/wv_sat_methods.F90` (already upstream, `fb23338`):
-  `GoffGratch_svp_water` uses `log10(tboil/t)`, `GoffGratch_svp_water_vect`
-  uses `log_tboil - log10(t(i))`; `GoffGratch_svp_ice_vect` uses a `parameter`
-  `log_param = log10(6.1071_r8)` and the per-point form calls `log10` at run time.
-  MurphyKoop and Bolton already match. PUMAS uses the vector form
-  (`micro_pumas_v1.F90:104`), the cam4 schemes the per-point one.
-  User decision 2026-11-20: option 1, per-point takes the vector expressions,
-  as a **single change in its own PR**, nothing else in it.
-  Change: module `log_tboil`, set in `wv_sat_methods_init`, added to the
-  `declare create`/`update device` lists; both water forms use it; `log_param`
-  at module scope for both ice forms. Answer impact: roundoff wherever the
-  per-point water form runs (cam4 everywhere, incl. the GPU `qsat_line`
-  kernels); vector callers (PUMAS) unchanged. Verify: CPU regressions on
-  gnu/intel/nvhpc with new baselines, GPU vs the new nvhpc CPU baseline
-  (bit-for-bit), and FPHYStest snapshot checks against the CAM snapshots
-  (check that CAM's copy of `wv_sat_methods` also comes from atmos_phys,
-  or note the mismatch in the PR). Issue draft:
-  `issue_goffgratch_vect_point.md` (session scratchpad, 2026-11-20).
-  Would allow a per-point, device-resident `cldfrc_ice` branch in
-  `compute_cloud_fraction`; no longer needed for the `t` pull, which a
-  `.meta` mark removed (CHANGELOG.md L17099).
-  Status 2026-11-28: implemented (atmospheric_physics `xdsl-support` working
-  tree, `to_be_ccppized/wv_sat_methods.F90`, uncommitted) as designed. CAM has
-  no copy of its own: it compiles the same atmos_phys file (CAM cam_development
-  pins atmos_phys0_34_004, which still has the per-point form), so the CAM
-  snapshots the FPHYStest checks use were made with the old per-point
-  expression. Issue draft moved to `CAM-SIMA.xdsl-ccpp/issue_goffgratch_vect_point.md`.
-  Next: CPU regressions with compare= the 20261122 tags and generate= new
-  tags (gnu, intel, nvhpc), then GPU vs the new nvhpc tag. Done first, before
-  `gpu-kernel-launch-reduction` (user, 2026-11-28): the only answer-changing
-  item, so later work verifies bit-for-bit against one new baseline.
-  Snapshot checks (xdsl147g/i, 2026-11-28): ZM on gnu and MCSP on intel (each
-  test on its snapshot's compiler, tolerance 2e-15) now differ from the CAM
-  snapshots, made with the old expression (max 1.4e-9 and 1.7e-6). Both
-  testmods now use `min_difference = 1e-5` (their cross-compiler value) on
-  every compiler, temporarily (user, 2026-11-28). Same cause, also stopping
-  at the check: RK stratiform (gnu and intel, 1.2e-11), UW vertical diffusion
-  (gnu, 2.6e-10), microp_aero BAM (gnu, 5.4e-13): `min_difference = 1e-9`
-  (RK stratiform also `cross_compiler_min_difference = 1e-9`). **Revert all
-  five to 2e-15** (and RK stratiform's cross value) once CAM's snapshots are
-  regenerated with this change; mention it in the atmospheric_physics PR.
-  Rerun the stopped tests with `tests=` into the new tags. Hack (report-only
-  check) now shows 2.9e-4 at one point in step 1: a relative difference in a
-  small temperature tendency where shallow convection's outcome shifted;
-  temperature itself differs by 2.2e-8 relative there.
+- `wv-sat-goffgratch-point-matches-vector` — **Per-point Goff-Gratch uses
+  the vector expressions (answer-changing).** Done and verified 2026-11-28
+  (CPU gnu/intel/nvhpc new baselines, GPU 35/35 bit-for-bit) -- CHANGELOG.md L17656.
+  Open:
+  1. Upstream PR to ESCOMP atmospheric_physics, when the user is ready
+     (kit: `CAM-SIMA.xdsl-ccpp/upstream_prs/goffgratch/`).
+  2. Once CAM's snapshots are regenerated with this change: revert the five
+     temporary snapshot tolerances in CAM-SIMA testmods (18280b0) to 2e-15 --
+     `outfrq_zm_derecho`, `outfrq_mcsp_derecho` (1e-5),
+     `outfrq_rk_stratiform_derecho` (1e-9, plus its
+     `cross_compiler_min_difference`), `outfrq_uw_vdiff_derecho`,
+     `outfrq_microp_aero_bam_derecho` (1e-9).
 - **ID: `capture-gpu-status-own-kernels`. Resolved (2026-11-11)** -- CHANGELOG.md L14950.
 - **ID: `gpu-port-hack-convect-shallow`. Resolved (2026-11-11)** -- CHANGELOG.md L14909.
 - **ID: `gpu-port-zm-convr`. Resolved (2026-11-18)** -- CHANGELOG.md L15944.
@@ -2520,7 +2483,7 @@ Supporting items (not tracked elsewhere):
   `gpu-constituent-view-copy-regions`). Status 2026-11-21: scheme batch
   done (xdsl118gpu 10/10), generator batch done incl. the constituent-view
   rule (xdsl119gpu 7/7 for the rule; full GPU regression xdsl120gpu
-  pending); left: `compute_cloud_fraction` (after the wv-sat PR). Replays check a scheme's numerics
+  pending); left: `compute_cloud_fraction` (unblocked 2026-11-28). Replays check a scheme's numerics
   CPU vs GPU from driver data; they cannot see the cap (syncs, residency,
   regions) or a host caller of a ported scheme. So:
   1. **Scheme batch** -- replays per item as it is done, then one GPU subset
@@ -2529,8 +2492,8 @@ Supporting items (not tracked elsewhere):
      - unused args removed (replays of the touched schemes; their drivers
        need regeneration or a hand patch since the interfaces change;
        `cap_oracle diff`: only the listed `update self` lines go);
-     - `compute_cloud_fraction` qsat on the device: deferred until
-       `wv-sat-goffgratch-point-matches-vector` (2026-11-20);
+     - `compute_cloud_fraction` qsat on the device: unblocked 2026-11-28
+       (`wv-sat-goffgratch-point-matches-vector` done);
      - hack `pdel` (replay);
      - `diffuse_horizontal_momentum` timestep_init kernel (replay if the
        capture covers that phase, else the regression);
@@ -2762,7 +2725,8 @@ Supporting items (not tracked elsewhere):
   Scope widens with this: the waits, not the launches, are now most of the
   host time, so `async` (one queue per scheme call, one `wait` at its end)
   is in scope; and per-call `create` regions of temporaries. compute_cloud_fraction's
-  per-point `cldfrc_ice` branch waits for `wv-sat-goffgratch-point-matches-vector`.
+  per-point `cldfrc_ice` branch is unblocked (`wv-sat-goffgratch-point-matches-vector`
+  done 2026-11-28).
   Design: `CAM-SIMA.xdsl-ccpp/gpu_launch_overhead_design.md`.
 - `gpu-port-gw-orographic` — **GPU port of the gravity wave drag schemes.**
   Added 2026-11-05. **cam4 part done 2026-11-19** (`prepare_profiles`,
