@@ -253,7 +253,8 @@ class _DdtCapture:
     the call's arguments passed to all three routines after the object
     (scheme-io-capture-rte-objects: the handler cannot get them from the
     object). `device_enter`/`device_exit`, when given, keep the argument on
-    the device across a GPU driver's call (TestDriverParam)."""
+    the device across a GPU driver's call; `release`, when given, frees an
+    intent(out) argument before each driver call (TestDriverParam)."""
 
     rank: int
     write: str
@@ -265,6 +266,7 @@ class _DdtCapture:
     intents: frozenset = frozenset({"in"})
     device_enter: "str | None" = None
     device_exit: "str | None" = None
+    release: "str | None" = None
 
 
 # Derived types the capture handles, by type name, besides those of the
@@ -337,7 +339,8 @@ def _registry_captures(path: "str | None") -> dict:
         name: _DdtCapture(rank=0, write=h.write, read=h.read, module=h.module,
                           type_module=h.type_module, compare=h.compare, dims=h.dims,
                           intents=frozenset({"in", "out", "inout"}),
-                          device_enter=h.device_enter, device_exit=h.device_exit)
+                          device_enter=h.device_enter, device_exit=h.device_exit,
+                          release=h.release)
         for name, h in registry.handlers.items()
     }
 
@@ -749,6 +752,8 @@ def _build_test_driver_params(
                               if handler and pname.lower() in device_ddts else None),
             ddt_device_exit=(handler.device_exit
                              if handler and pname.lower() in device_ddts else None),
+            ddt_release=(handler.release
+                         if handler and category == "out" else None),
             type_module=(handler.type_module if handler else
                          layout[0] if layout else None),
             components=layout[1] if layout else (),

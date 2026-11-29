@@ -87,7 +87,11 @@ class TestDriverParam:
     device before the call and copy it back (out/inout) or delete it (in)
     after, in a GPU build only: the scheme then finds its data present, as
     in a production run where the data stays on the device between schemes,
-    and the comparison checks what it left there.
+    and the comparison checks what it left there. `ddt_release` (same
+    module; an intent(out) argument only): the handler routine freeing the
+    object, host and device, before each call, as the host does between
+    steps; without it the previous call's device data stays mapped to the
+    host memory intent(out) frees on entry.
 
     "produced" (scheme-io-capture-rte-objects stage 3b): a derived type
     the capture does not record, produced by an init phase the driver
@@ -109,6 +113,7 @@ class TestDriverParam:
     ddt_dims: tuple = ()
     ddt_device_enter: "str | None" = None
     ddt_device_exit: "str | None" = None
+    ddt_release: "str | None" = None
     type_module: "str | None" = None
     components: tuple = ()
     shared_local: "str | None" = None
@@ -442,6 +447,11 @@ class _DriverBuilder:
                 if p.category in ("in", "inout"):
                     array_reads.append(_call(self.use(p.ddt_read, p.ddt_read_module),
                                              _str("in"), _str(p.name), _var(name), *dims()))
+                if p.ddt_release:
+                    # Every build: the previous call's object, freed with its
+                    # device data before intent(out) deallocates it.
+                    array_reads.append(_call(self.use(p.ddt_release, p.ddt_read_module),
+                                             _var(name)))
                 if p.category in ("out", "inout") and not setup and p.ddt_compare:
                     after_reads.append(_call(
                         self.use(p.ddt_compare, p.ddt_read_module),

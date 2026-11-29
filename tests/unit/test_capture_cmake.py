@@ -786,7 +786,7 @@ _VMR_HANDLERS = (
 def _run_ddthost_capture(tmp_path, flat: bool, handlers: bool = False,
                          driver_source: "str | None" = None, plain_init: bool = False,
                          accel_variants: bool = False, device_routines: bool = False,
-                         run_vmr_out: bool = False):
+                         run_vmr_out: bool = False, release: bool = False):
     """examples/ddthost in a repository of its own, make_ddt captured;
     *flat*: its vmr_type without the nested derived-type components;
     *handlers*: vmr_type in a --capture-ddt-handlers registry;
@@ -841,6 +841,9 @@ def _run_ddthost_capture(tmp_path, flat: bool, handlers: bool = False,
             registry = registry.replace(
                 "dims=horizontal_loop_end\n",
                 "dims=horizontal_loop_end device_enter=vmr_on_device device_exit=vmr_off_device\n")
+        if release:
+            registry = registry.replace("dims=horizontal_loop_end",
+                                        "dims=horizontal_loop_end release=vmr_release", 1)
         if driver_source:
             (scheme_dir / f"{driver_source}.F90").write_text(
                 f"module {driver_source}\nend module {driver_source}\n")
@@ -991,6 +994,29 @@ def test_handled_intent_out_type_is_not_put_on_the_device(tmp_path):
     assert block.rindex("#ifdef USE_GPU", 0, exit_) > call
     assert call < exit_ < block.index("call vmr_compare('out', 'vmr', vmr,")
     assert "call vmr_read('in', 'vmr'" not in block
+
+
+def test_handled_intent_out_type_is_released_before_each_call(tmp_path):
+    """A handled intent(out) argument whose handler has a release routine
+    is freed before each call, in every build, as the host does between
+    steps: intent(out) deallocates its allocatable components on entry
+    without the type's cleanup, and the previous call's device data stayed
+    mapped to that freed memory (rrtmgp_inputs' gas_concs_sw, "partially
+    present" on one rank). Only intent(out): an in or inout one is read
+    from the capture instead."""
+    pytest.importorskip("fparser")
+    drivers, cap = _run_ddthost_capture(tmp_path / "out", flat=False, handlers=True,
+                                        run_vmr_out=True, release=True)
+    driver = (drivers / "test_make_ddt.F90").read_text()
+    block = driver[driver.index("-- make_ddt_run --"):]
+    release = block.index("call vmr_release(vmr)")
+    assert release < block.index("call make_ddt_run(")
+    assert "#ifdef USE_GPU" not in block[:release]
+    assert "vmr_release" not in cap
+    drivers, _cap = _run_ddthost_capture(tmp_path / "inout", flat=False, handlers=True,
+                                         release=True)
+    driver = (drivers / "test_make_ddt.F90").read_text()
+    assert "vmr_release" not in driver[driver.index("-- make_ddt_run --"):]
 
 
 def test_handled_type_without_device_use_stays_on_the_host(tmp_path):
