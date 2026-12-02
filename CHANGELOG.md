@@ -17721,3 +17721,61 @@ cam4_cap.F90 lost their declarations, silently (`unproduced-suite-variable-error
 Verification: unit tests 1613 passed; RRTMGP replays CPU and GPU pass, all four
 `test_rrtmgp_inputs` ranks (drivers regenerated from c17a), with the RRTMGP
 interface async edits (`gpu-kernel-launch-reduction` rollout step 1).
+
+## cam5 CPU/GPU bit-for-bit: PUMAS race, process-rate copyout, `-fastsse` on PUMAS (2026-12-02)
+
+The cam5 GPU tests (`outfrq_se_cam5[_gpu]`: SMS_D_Ln9 QPC5/F2000_C5/FHIST_C5
+and SMS_Ln9 FHIST_C5) did not match their nvhpc CPU tests, and GPU answers
+changed from run to run. Three causes, found with captures and replays
+(c22a/c22b run-to-run, c22h optimized CPU capture on all ranks, list
+`capture_cam5_race/gpu_schemes_O.txt`):
+
+- PUMAS `contact_freezing` (`micro_pumas_utils.F90`): `nslip` and `ndfaer`
+  (one column's dust-bin values) were mapped once with `!$acc data create`
+  and shared by every column of the `gang vector` loop, a race. Now
+  `private(nslip, ndfaer)` on the loop, data region removed. Same code in
+  `escomp/main_cam` (local ref 27f3a55): an upstream GPU bug, CPU unaffected.
+  PUMAS 8774976 (`props-device`).
+- PUMAS process rates: `proc_rates_device_delete` (from
+  `pumas-proc-rates-residency`) dropped the device results, assuming no
+  host reader. `pumas_downstream_exports` (vtrmc -> WSEDL) and the
+  timestep_final history output read them on the host, which then held
+  uninitialized values on the GPU. Renamed `proc_rates_device_copyout`:
+  each component `exit data copyout`, the parent `delete`. PUMAS a2f4ada.
+- Optimized builds only: `Depends.nvhpc` compiled `PUMAS_OBJS` with
+  `-O3 -fastsse`, which lets the host use vectorized math routines;
+  `-gpu=math_uniform` matches only the scalar ones. The debug tests were
+  bit-for-bit after the two fixes above, SMS_Ln9 FHIST_C5 still differed
+  by ulps in CLDICE/numice at step 0. The c22h GPU replay of
+  `micro_pumas_ccpp` failed at 79 points; a CPU replay built without
+  `-fastsse` (edited `capture_compile_flags.txt`) failed at the identical
+  79 (same ranks, calls, fields, first index, max diff), so the CPU side
+  moved, not the GPU. The rule is removed: PUMAS is in `GPU_PLAIN_OBJS`
+  with the base flags. nvhpc CPU PUMAS answers change (cam5, cam7, pumas
+  baselines). ccs_config 6bbdcef.
+
+Also in the cam5 work (no xdsl-ccpp change): ncar_ccpp d8246a6 completes
+`suite_cam5.xml` for FHIST_C5 (prescribed data, bulk aerosol optics,
+diagnostics, `park_macrophysics_save_concld`, `pumas_downstream_exports`,
+`no_clubb_stub`, cam5 namelist defaults) and 9ade760 adds `default(present)`
+to four `kernels` regions; CAM-SIMA e8358d7 adds F2000_C5, FHIST_C5, QPC5
+and `XDSL_CCPP_GPU_DEBUG_SYNC`, 1b05e83 the cam5 regression and `sima_perf`
+tests (`perf_se_cam5_derecho[_gpu]`, `perf_analy_ic_cam5_derecho[_gpu]`).
+
+Verification: xdsl171 (nvhpc CPU) and xdsl171gpu, `tests=outfrq_se_cam5`:
+all 4 pairs PASS, `COMPARE_cpu_gpu` IDENTICAL (11 history files each),
+including the optimized SMS_Ln9 FHIST_C5.
+
+cam5 "before" timing for the GPU port, perf33 (QPC5, 1 day, s/day, 4 CPU
+nodes vs one GPU node; `/glade/work/dennis/cam_sima_perf/perf33.md`):
+physics (phys_run1 + phys_run2) MPAS 6.74 vs 31.2, SE 8.56 vs 48.1 (cam4
+perf31: the GPU node 1.31x faster); whole run 13.3 vs 1.73 SYPD (MPAS),
+8.05 vs 0.67 (SE). 28 of the 135 cam5 run entry points have no OpenACC
+(uw_convect_shallow, park_macrophysics, bretherton_park_diff, beljaars,
+ndrop_bam, nucleate_ice, rrtmgp_subcycle/variables, 13 diagnostics), and
+the dycores run on the GPU node's CPU cores.
+
+Left: the c22h replay flags are still edited
+(`capture_cam5_race/h/capture_compile_flags.txt`; original in `.fastsse`);
+regenerate the nvhpc CPU baselines with PUMAS on the next generate= run;
+`capture-gpu-ddt-output-compare`.
