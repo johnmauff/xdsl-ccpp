@@ -5,8 +5,7 @@ module ccpp_constituent_prop_mod
 
   use ccpp_hashable, only: ccpp_hashable_t, &
       ccpp_hashable_char_t
-  use ccpp_hash_table, only: ccpp_hash_table_t, &
-      ccpp_hash_iterator_t
+  use ccpp_hash_table, only: ccpp_hash_table_t
   use ccpp_kinds, only: kind_phys
 
   implicit none
@@ -151,6 +150,10 @@ module ccpp_constituent_prop_mod
     integer :: num_advected_vars = 0
     integer, private :: num_layers = 0
     type(ccpp_hash_table_t), private :: hash_table
+    ! Standard names in the order the constituents were added (new_field);
+    !   lock_table numbers the constituents in this order
+    character(len=stdname_len), allocatable, private :: added_names(:)
+    integer, private :: num_added = 0
     logical, private :: table_locked = .false.
     logical, private :: data_locked = .false.
     ! These fields are public to allow for efficient (i.e., no copying)
@@ -176,6 +179,8 @@ module ccpp_constituent_prop_mod
     procedure :: okay_to_add => ccp_model_const_okay_to_add
     ! Add a constituent's metadata to the master hash table
     procedure :: new_field => ccp_model_const_add_metadata
+    ! Remember the order in which constituents were added
+    procedure, private :: record_added => ccp_model_const_record_added
     ! Initialize hash table
     procedure :: initialize_table => ccp_model_const_initialize
     ! Freeze hash table and set constituents properties
@@ -1254,6 +1259,7 @@ contains
       if (len_trim(error) > 0) then
         call append_errvars(1, trim(error), subname, errcode=errcode, errmsg=errmsg)
       else
+        call this%record_added(standard_name)
         ! If we get here we are successful, add to variable count
         if (field_data%is_layer_var()) then
           this%num_layer_vars = this%num_layer_vars + 1
@@ -1276,6 +1282,29 @@ contains
     end if
 
   end subroutine ccp_model_const_add_metadata
+
+  !########################################################################
+
+  subroutine ccp_model_const_record_added(this, standard_name)
+    ! Append <standard_name> to the list of added constituents, in order
+
+    ! Dummy arguments
+    class(ccpp_model_constituents_t), intent(inout) :: this
+    character(len=*), intent(in) :: standard_name
+    ! Local variables
+    character(len=stdname_len), allocatable :: grown(:)
+
+    if (.not. allocated(this%added_names)) then
+      allocate(this%added_names(16))
+    else if (this%num_added >= size(this%added_names)) then
+      allocate(grown(2 * size(this%added_names)))
+      grown(1:this%num_added) = this%added_names(1:this%num_added)
+      call move_alloc(grown, this%added_names)
+    end if
+    this%num_added = this%num_added + 1
+    this%added_names(this%num_added) = standard_name
+
+  end subroutine ccp_model_const_record_added
 
   !########################################################################
 
@@ -1353,9 +1382,8 @@ contains
     integer :: num_vars
     integer :: astat
     integer :: errcode_local
+    integer :: index_added
     logical :: check
-    type(ccpp_hash_iterator_t) :: hiter
-    class(ccpp_hashable_t), pointer :: hval
     type(ccpp_constituent_properties_t), pointer :: cprop
     character(len=dimname_len) :: dimname
     character(len=*), parameter :: subname = 'ccp_model_const_table_lock'
@@ -1376,24 +1404,26 @@ contains
       allocate(this%const_metadata(num_vars), stat=astat)
       call handle_allocate_error(astat, 'const_metadata', &
           subname, errcode=errcode, errmsg=errmsg)
+      ! Constituents are numbered in the order they were added (new_field),
+      !   advected ones first, not in hash-table order: hash-table order
+      !   depends on the table size and on every other constituent, so
+      !   adding an unrelated constituent could renumber existing ones.
+      if ((astat == 0) .and. (this%num_added /= num_vars)) then
+        call append_errvars(1, "ERROR: " // to_str(this%num_added) // &
+            " constituents added, but the hash table holds " // &
+            to_str(num_vars), subname, errcode=errcode, errmsg=errmsg)
+        errcode_local = 1
+      end if
       ! We want to pack the advected constituents at the beginning of
       !   the field array so we need to know how many there are
-      if (astat == 0) then
-        call hiter%initialize(this%hash_table)
-        do
-          if (hiter%valid()) then
-            hval => hiter%value()
-            select type (hval)
-            type is (ccpp_constituent_properties_t)
-              cprop => hval
-              call cprop%is_advected(check)
-              if (check) then
-                this%num_advected_vars = this%num_advected_vars + 1
-              end if
-            end select
-            call hiter%next()
-          else
-            exit
+      if ((astat == 0) .and. (errcode_local == 0)) then
+        do index_added = 1, this%num_added
+          cprop => this%find_const(this%added_names(index_added))
+          if (associated(cprop)) then
+            call cprop%is_advected(check)
+            if (check) then
+              this%num_advected_vars = this%num_advected_vars + 1
+            end if
           end if
         end do
         ! Sanity check on num_advect
@@ -1407,60 +1437,52 @@ contains
       end if
       index_advect = 0
       index_const = this%num_advected_vars
-      ! Iterate through the hash table to find entries
+      ! Number the constituents in the order they were added
       if (errcode_local == 0) then
-        call hiter%initialize(this%hash_table)
-        do
-          if (hiter%valid()) then
-            hval => hiter%value()
-            select type (hval)
-            type is (ccpp_constituent_properties_t)
-              cprop => hval
-              call cprop%is_advected(check)
-              if (check) then
-                index_advect = index_advect + 1
-                if (index_advect > this%num_advected_vars) then
-                  call append_errvars(1, "ERROR: const a index " // &
-                      to_str(index_advect) // " out of bounds " // &
-                      to_str(this%num_advected_vars), &
-                      subname, errcode=errcode, errmsg=errmsg)
-                  errcode_local = errcode_local + 1
-                  exit
-                end if
-                call cprop%set_const_index(index_advect, &
-                    errcode=errcode, errmsg=errmsg)
-                call this%const_metadata(index_advect)%set(cprop)
-              else
-                index_const = index_const + 1
-                if (index_const > num_vars) then
-                  call append_errvars(1, "ERROR: const v index " // &
-                      to_str(index_const) // " out of bounds " // &
-                      to_str(num_vars), subname, errcode=errcode, &
-                      errmsg=errmsg)
-                  errcode_local = errcode_local + 1
-                  exit
-                end if
-                call cprop%set_const_index(index_const, &
-                    errcode=errcode, errmsg=errmsg)
-                call this%const_metadata(index_const)%set(cprop)
-              end if
-              ! Make sure this is a layer variable
-              if (.not. cprop%is_layer_var()) then
-                call cprop%vertical_dimension(dimname, &
-                    errcode=errcode, errmsg=errmsg)
-                call append_errvars(1, "ERROR: Bad vertical dimension, '" // &
-                    trim(dimname), subname, errcode=errcode, errmsg=errmsg)
-                errcode_local = errcode_local + 1
-                exit
-              end if
-            class default
-              call append_errvars(1, "ERROR: Bad hash table value", &
+        do index_added = 1, this%num_added
+          cprop => this%find_const(this%added_names(index_added))
+          if (.not. associated(cprop)) then
+            call append_errvars(1, "ERROR: Bad hash table value " // &
+                trim(this%added_names(index_added)), &
+                subname, errcode=errcode, errmsg=errmsg)
+            errcode_local = errcode_local + 1
+            exit
+          end if
+          call cprop%is_advected(check)
+          if (check) then
+            index_advect = index_advect + 1
+            if (index_advect > this%num_advected_vars) then
+              call append_errvars(1, "ERROR: const a index " // &
+                  to_str(index_advect) // " out of bounds " // &
+                  to_str(this%num_advected_vars), &
                   subname, errcode=errcode, errmsg=errmsg)
               errcode_local = errcode_local + 1
               exit
-            end select
-            call hiter%next()
+            end if
+            call cprop%set_const_index(index_advect, &
+                errcode=errcode, errmsg=errmsg)
+            call this%const_metadata(index_advect)%set(cprop)
           else
+            index_const = index_const + 1
+            if (index_const > num_vars) then
+              call append_errvars(1, "ERROR: const v index " // &
+                  to_str(index_const) // " out of bounds " // &
+                  to_str(num_vars), subname, errcode=errcode, &
+                  errmsg=errmsg)
+              errcode_local = errcode_local + 1
+              exit
+            end if
+            call cprop%set_const_index(index_const, &
+                errcode=errcode, errmsg=errmsg)
+            call this%const_metadata(index_const)%set(cprop)
+          end if
+          ! Make sure this is a layer variable
+          if (.not. cprop%is_layer_var()) then
+            call cprop%vertical_dimension(dimname, &
+                errcode=errcode, errmsg=errmsg)
+            call append_errvars(1, "ERROR: Bad vertical dimension, '" // &
+                trim(dimname), subname, errcode=errcode, errmsg=errmsg)
+            errcode_local = errcode_local + 1
             exit
           end if
         end do
@@ -1607,6 +1629,10 @@ contains
       this%num_layer_vars = 0
       this%num_advected_vars = 0
       this%num_layers = 0
+      this%num_added = 0
+      if (allocated(this%added_names)) then
+        deallocate(this%added_names)
+      end if
       call this%hash_table%clear()
     end if
 
