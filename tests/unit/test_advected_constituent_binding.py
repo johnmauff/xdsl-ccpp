@@ -19,7 +19,11 @@ from tests.unit.helpers import CCPP_MANDATORY_ARGS, minimal_suite_xml
 from xdsl_ccpp.dialects.ccpp import ArgOwnershipKind
 from xdsl_ccpp.tools.ccpp_dsl import ccppMain
 from xdsl_ccpp.transforms.arg_ownership_pass import ArgOwnershipPass
-from xdsl_ccpp.transforms.constituent_cap import host_bound_constituent_std_names
+from xdsl_ccpp.transforms.constituent_cap import (
+    _collect_constituent_info,
+    host_bound_constituent_std_names,
+)
+from xdsl_ccpp.transforms.util.cap_shared import sdf_scheme_names
 from xdsl_ccpp.transforms.util.ccpp_descriptors import BuildMetaDataDescriptions
 from xdsl_ccpp.transforms.util.ir_utils import find_ccpp_module
 
@@ -400,3 +404,32 @@ def test_register_phase_constituent_arg_is_an_error(run_host_match, ccpp_context
     )
     with pytest.raises(ValueError, match="_register phase"):
         ArgOwnershipPass().apply(ccpp_context, module)
+
+
+def test_uncalled_table_registers_no_constituent(run_host_match, ccpp_context, legacy_mode):
+    """An advected arg of a scheme the suite never calls is not a constituent.
+
+    A .meta file can hold tables for routines no suite calls
+    (state_converters.meta after atmos_phys0_34_003: number-concentration
+    converters next to the kessler converters). Scanning those tables
+    registered unused constituents in the kessler cap
+    (constituents-from-uncalled-tables, 2026-12-02)."""
+    called = "water_vapor_mixing_ratio_wrt_moist_air_and_condensed_water"
+    uncalled = ("mass_number_concentration_of_cloud_liquid_water_droplets_"
+                "in_moist_air_and_condensed_water")
+    module = run_host_match(
+        scheme_metas=[_scheme("called_scheme", called),
+                      _scheme("uncalled_scheme", uncalled)],
+        host_metas=[_HOST],
+        suite_xml=minimal_suite_xml("called_scheme"),
+    )
+    ccpp_mod = find_ccpp_module(module.body.block.ops)
+    bmdd = BuildMetaDataDescriptions()
+    bmdd.traverse(ccpp_mod)
+    names = sdf_scheme_names(ccpp_mod)
+    assert names == {"called_scheme"}
+    assert host_bound_constituent_std_names(bmdd.meta_data, names) == {called}
+    _, fixed_advected, _ = _collect_constituent_info(bmdd.meta_data, names)
+    assert [std for std, *_ in fixed_advected] == [called]
+    # Without a suite filter (no SDF) every table is still scanned.
+    assert host_bound_constituent_std_names(bmdd.meta_data) == {called, uncalled}

@@ -13,6 +13,7 @@ from xdsl_ccpp.transforms.util.cap_shared import (
     _collect_host_block_std_names,
     classify_arg_ownership,
     iter_arg_tables,
+    sdf_scheme_names,
 )
 from xdsl_ccpp.transforms.util.ccpp_descriptors import BuildMetaDataDescriptions
 from xdsl_ccpp.transforms.util.ir_utils import find_ccpp_module
@@ -52,7 +53,8 @@ class ArgOwnershipPass(ModulePass):
 
         host_var_map_lc = _build_host_var_map(meta_data, include_host=False)
         host_block_std_names = _collect_host_block_std_names(meta_data)
-        host_bound_constituents = host_bound_constituent_std_names(meta_data)
+        host_bound_constituents = host_bound_constituent_std_names(
+            meta_data, sdf_scheme_names(ccpp_mod) or None)
 
         errors = []
         for _table_prop_op, arg_table_op in iter_arg_tables(ccpp_mod, table_type=TableTypeKind.Scheme):
