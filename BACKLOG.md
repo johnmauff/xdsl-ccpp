@@ -66,8 +66,9 @@ measured data, and will drift as items are reassessed.
 | `gpu-ddt-deep-copy-residency` | not planned (2026-11-02): schemes move their own derived-type data | -- |
 | `gpu-fphystest-pumas` | umbrella, ~1-2 days left (step-7 transfer audit) plus the ESCOMP/PUMAS PR and optional `pumas-proc-rates-allocate-once` | XS-S |
 | `gpu-fphystest-rrtmgp` | umbrella: all schemes ported; left the transfer audit (~1-2 days) and the optional flux/gas-concs items | XS-S |
-| `pumas-module-props-device` | code done and verified (2026-11-12); only the ESCOMP/PUMAS PR and its review left | XS |
+| `pumas-module-props-device` | code done and verified (2026-11-12; branch now also has the contact_freezing race fix and the proc_rates copyout, 2026-12-02); only the ESCOMP/PUMAS PR(s) and review left | XS |
 | `pumas-proc-rates-allocate-once` | 1-3 days (lazy allocate in the run or an init dimension, `inout` intent, device copies with the allocation, recapture, CPU/GPU replay and PUMAS GPU test) plus ESCOMP/PUMAS review; first a profile showing it matters | XS-S |
+| `pumas-sedimentation-caller-scratch` | 1-2 days (per-queue scratch in micro_pumas_tend, three routine signatures, PUMAS CPU+GPU replays incl. implicit fall, cam5 GPU test) plus ESCOMP/PUMAS review; first a profile showing it matters | XS-S |
 | `pumas-refl-single-division-upstream` | <1 day plus PUMAS review (one-file PR, submodule bump) | XS |
 | `zm-convr-init-gathered-outputs` | <1 day plus review (6 lines, regression run) | XS |
 | `unproduced-suite-variable-error` | ~0.5-1 day (find where an unproduced, unmatched variable is dropped; error + unit test; cap_oracle on all suites must stay identical) | XS |
@@ -110,6 +111,7 @@ measured data, and will drift as items are reassessed.
 | `scheme-io-capture-ctest-automation` | 2-4 days (only the in-repo `examples/` registration is left; the generated driver build exists) | S |
 | `scheme-io-capture-generated-stubs` | 2-3 days (imported procedures' interfaces from their source, stub module as IR with error-exit bodies, kinds through the closure, tests) | XS-S |
 | `acc-host-written-device-arg` | 1-2 days (classifier: written-in-kernel flag on ACC_HOST arguments; warning when device data elsewhere; tests) | XS |
+| `capture-gpu-ddt-output-compare` | <1 day (drop or narrow the GPU-build skip in `capture_driver_ir.py`, update the golden, regenerate and rerun the cam5/pumas GPU replays) | XS |
 | `scheme-io-capture-callee-device-args` | 1-2 days (device arguments from the present/copy clauses of the procedures a scheme calls, via the closure's call graph; tests; pumas GPU replay) | XS-S |
 | `wv-sat-methods-move` | <1 day plus a coordinated PUMAS PR (`git mv`; `dependencies` paths in PUMAS `micro_pumas_ccpp.meta` and `wv_saturation.meta`, PUMAS submodule bump; cap generation and a CPU snapshot test) | XS |
 | `scheme-io-capture-mpi-reach-renames` | 0.5 day (follow USE-renamed procedures in `mpi_reach`, as `module_state_access` does; test; check which captured phases it newly leaves out) | XS |
@@ -478,6 +480,10 @@ elsewhere, `-Knoieee` for all), cime d2edebcf3 (`-noacc` on GPTL and MPAS C);
 `CCPP_CAP_OBJS` and `GPU_SCHEME_MATH_FLAGS` are gone. Left: `CRAY_ACCEL_TARGET`
 in derecho `config_machines.xml`, the `MPAS_DYCORE_GPU_OFFLOAD` toggle,
 per-case `Depends.nvhpc` copies, a post-build `nm`/`ldd` check.
+Update 2026-12-02: the per-library `PUMAS_OBJS` rule (`-O3 -fastsse`) is gone
+(ccs_config 6bbdcef, user-approved fix, CHANGELOG.md L17725): host vector math
+broke CPU/GPU bit-for-bit. One fewer special case for the redesign; any new
+per-library optimization rule for GPU sources must keep scalar math.
 - `Depends.nvhpc`: `-acc -gpu=...` on whole object lists (`CCPP_CAP_OBJS` is
   every `.F90` in `bld/atm/obj/ccpp`, including host files with no `!$acc`
   such as `cam_thermo.F90`), `-Knoieee` (`GPU_SCHEME_MATH_FLAGS`) on GPU
@@ -1435,6 +1441,20 @@ Update 2026-11-24 (backlog review): the motivating failure is gone
 one-level `apply_callee_residency` exists (`fparser2_to_meta.py`). Deeper
 callees are not handled, but no replay fails because of it today.
 
+**ID: `capture-gpu-ddt-output-compare`. GPU replays skip derived-type
+outputs.** Added 2026-12-02 (cam5 CPU/GPU work, CHANGELOG.md L17725).
+`capture_driver_ir.py` (`compare_components`, PR #210) wraps every derived-type
+output compare in `#ifndef USE_GPU` and prints `SKIP: <name> (derived type)
+not compared in a GPU build`, because PUMAS kept `proc_rates` on the device
+and its host copy was not the result. Since PUMAS a2f4ada copies the
+components back after `micro_pumas_tend`, the host copy is the result, but
+the GPU replay of `micro_pumas_ccpp` still skips all 119 `micro_proc_rates_out%*`
+fields; only the CPU replay checks them, so a GPU-only difference in them
+(e.g. what the copyout fix cured) is invisible to replays. Change: compare
+derived-type outputs in GPU builds too (or skip only components a `.meta`
+marks device-resident); golden update; regenerate and rerun the cam5 and
+pumas GPU replays.
+
 **ID: `acc-host-written-device-arg`. Warn when a scheme argument the scheme
 writes in a kernel is also used in its host code while device-resident.**
 Added 2026-11-08 (found analysing the xdsl72gpu pumas diffs). An "either"
@@ -2385,6 +2405,12 @@ Supporting items (not tracked elsewhere):
   PR from `props-device` with the other PUMAS GPU changes).
   Update 2026-11-24 (backlog review): code is eb7078a on `props-device`, pushed
   to johnmauff/PUMAS; no ESCOMP/PUMAS PR yet.
+  Update 2026-12-02: `props-device` now also has 8774976 (contact_freezing
+  race: `private(nslip, ndfaer)`) and a2f4ada (`proc_rates_device_copyout`);
+  CHANGELOG.md L17725. The race fix is an upstream bug (same code in
+  `escomp/main_cam`), independent of the rest and applies cleanly there:
+  send it as its own small PR first. a2f4ada only makes sense with a6a4199;
+  squash them for the PR.
 - **ID: `pumas-proc-rates-residency`. Resolved (2026-11-12)** -- CHANGELOG.md L15120.
 - `pumas-proc-rates-allocate-once` — **ESCOMP/PUMAS: allocate the
   `proc_rates` DDT once, not every step.** Added 2026-11-12 (follow-on to
@@ -2392,7 +2418,8 @@ Supporting items (not tracked elsewhere):
   119 components every call (`micro_pumas_ccpp.F90:516`, the `REMOVECAM`
   note calls it "a performance hit") and `micro_pumas_ccpp_timestep_final`
   frees them; in a GPU build each call also creates and deletes their
-  device copies (`proc_rates_device_create/_delete`). Not measured yet --
+  device copies (`proc_rates_device_create/_copyout`; copyout since
+  2026-12-02, the host reads the results). Not measured yet --
   do it only if a profile shows the churn (nvhpc pools device memory, so
   the device side is likely cheap; the host allocate/free of 119 arrays
   per step is the part to time). Obstacles:
@@ -2414,6 +2441,32 @@ Supporting items (not tracked elsewhere):
     back-to-back run calls then reuse one allocation.
   Bit-for-bit expected (no arithmetic changes). Goes on the PUMAS branch
   `props-device` with the ESCOMP/PUMAS PR, or after it.
+- `pumas-sedimentation-caller-scratch` — **ESCOMP/PUMAS: sedimentation
+  scratch owned by `micro_pumas_tend`, one set per GPU queue.** Added
+  2026-12-01 (from the cam5 run-to-run GPU hunt; not a correctness fix).
+  `Sedimentation`, `Sedimentation_implicit` and `implicit_fall`
+  (`micro_pumas_v1.F90` ~4614/4732/4865) map their automatic scratch arrays
+  (`dum1`, `faloutx`; `dum_2D`, `flx`, `precip`; `dz`, `qm`, `dd`) with
+  `enter data create ... async(queue)` / `exit data delete ... async(queue)`
+  on every call: 10 calls per PUMAS call, 2 or 4 runtime directives each,
+  while the five species run concurrently on queues 101-105. Correct under
+  the OpenACC rules (an async delete unmaps at once and frees only when the
+  queue is done, so the next call's create gets fresh memory); the c22a/c22b
+  captures (2026-12-01) show the PUMAS physics outputs bit-identical across
+  runs with five queues. Change: declare per-queue scratch in
+  `micro_pumas_tend` with a species index (`sed_dum1`, `sed_falout`,
+  `sed_dum`, `sed_flx`, `sed_precip`, `sed_dz`, `sed_qm`, `sed_dd`; `(...,5)`,
+  `SED_L/I/R/S/G`), add them to its existing `!$acc data create(...)` (~1222)
+  and pass each queue's contiguous slice to the three routines as dummies
+  (mass and number calls of one species share a queue, so share a set);
+  drop the per-call enter/exit data. Removes ~20-40 OpenACC runtime calls
+  per PUMAS call (runtime overhead dominates the GPU scheme time, perf32).
+  Rejected alternative: per-column `private` arrays in `Sedimentation` --
+  run-time-sized privates cost a per-launch allocation and local memory.
+  Bit-for-bit expected (kernel bodies unchanged); check with the PUMAS
+  CPU+GPU replays (`implicit_fall` paths need `micro_mg_implicit_fall_in =
+  .true.`; cam5 uses .false.) and a cam5 GPU test. Do it only if a profile
+  shows the directives matter.
 - **ID: `gpu-port-pumas-interface-schemes`. Resolved (2026-11-12)** -- CHANGELOG.md L15030.
 - **ID: `gpu-port-kessler-energy-utilities`. Resolved (confirmed 2026-11-24)** -- atmospheric_physics 073d5e1; in `GPU_SCHEME_OBJS`, ✅ in CAM-SIMA `GPU_SCHEME_STATUS.md`.
 - `gpu-port-check-energy-chng` — **Resolved (2026-11-19)** -- CHANGELOG.md L16400.
@@ -2799,6 +2852,35 @@ Supporting items (not tracked elsewhere):
   first), rk_stratiform check_qtlcwat / cloud_fraction_perturbation /
   prognostic_cloud_water_tendencies (2-4 each). After it: full GPU regression
   (third batch since xdsl150gpu).
+  Convection batch replays pass (hack_shallow after recapture c19c: c07b
+  predated the wv-sat change); xdsl151gpu (full GPU) running. Batch A
+  (RRTMGP remainder) in review: rrtmgp_constituents (1 + 1 per gas),
+  sw/lw_calculate_fluxes (5/3), sw/lw_aerosols (3/2), rrtmgp_post (2),
+  rrtmgp_lw_cloud_optics (up to 5; waits before the snow/graupel helpers'
+  synchronous reductions), prescribe_radiative_gas_vertical_profiles
+  timestep_init (1 per gas, one wait after the loop).
+  Batch A replays pass (rrtmgp CPU+GPU). Batch B in review: 14 small
+  multi-kernel schemes (2-7 kernels): gravity_wave_drag_prepare_profiles,
+  set_surface_coupling_vars (wait before calc_sea_level_pressure, a
+  synchronous helper reading the kernels' results), convect_shallow_sum_to_deep,
+  bulk_aerosol_optics, convective_cloud_water, sw/lw_calculate_heating_rate,
+  rrtmgp_dry_static_energy_tendency, the set_*_conv_fluxes_* and
+  *_prepare_flux_for_check_energy interstitials (no data region: one wait
+  before returning). Batch B replays pass (cam4 after recapture c19d: c03f
+  predated the HB changes of 2026-11-06/11-20).
+  Batch C (diagnostics) with history_output: perf29 put 0.21 of the
+  diagnostics' 0.26 s/day in the OpenACC runtime -- their kernels plus the
+  synchronous history accumulate kernels. history_output (`xdsl-support`,
+  hist_buffer.F90): the 15 device accumulate kernels go async and each device
+  accumulate waits once at its end (the caller's queued kernels included:
+  history_out_field stays synchronous for every caller -- aerosol_mmr_host,
+  prescribed chemistry, MMM/TEMPO diagnostics pass device data too; only
+  hist_buffer.o is compiled -acc, so the wait cannot live in cam_history);
+  waits before the fill-check reductions, sync_host, device_release. 12
+  diagnostics schemes async (waits before reductions and the helpers
+  rad_aer_diag_out, scatter_daylit, vertical_diffusion_diagnostic_profiles,
+  difference_at_level). Check: GPU regression only (history and restart
+  files; no replays).
   For the CAM5/CAM7 GPU ports (user, 2026-11-29; no cam4 effect -- no cam4
   GPU scheme calls a vector qsat since 2026-11-19): with
   `wv-sat-goffgratch-point-matches-vector` done, per-point and vector
