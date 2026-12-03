@@ -493,7 +493,7 @@ def _scan_cached(path: str, _stamp, defines_key) -> FortranSourceFacts:
     from fparser.two.parser import ParserFactory
     from fparser.two.utils import walk
 
-    ParserFactory().create(std="f2003")
+    ParserFactory().create(std="f2008")
     with open(path, errors="replace") as f:
         source = f.read()
     if defines_key is not None:
