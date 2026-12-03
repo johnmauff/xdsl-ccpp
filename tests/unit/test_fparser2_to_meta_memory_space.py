@@ -54,6 +54,23 @@ end module
 
 # ── grammar ──────────────────────────────────────────────────────────────────
 
+def test_fortran_2008_statements_parse():
+    """fparser2-std-f2008: Fortran 2008 statements (TEMPO's `error stop`,
+    `block`) must not make the residency parse fail; with the Fortran 2003
+    grammar the whole file dropped out of the device-residency analysis."""
+    got, _ = _classify(
+        "    !$acc data present(temp)\n"
+        "    if (n < 0) then\n"
+        "      error stop 'program aborted'\n"
+        "    end if\n"
+        "    block\n"
+        "      integer :: j\n"
+        "      j = n\n"
+        "    end block\n"
+        "    !$acc end data")
+    assert got == {"temp": (ACC_DEVICE, "present")}
+
+
 def test_present_and_deviceptr_are_device():
     got, _ = _classify("    !$acc data present(temp) deviceptr(qv)\n    !$acc end data")
     assert got == {"temp": (ACC_DEVICE, "present"), "qv": (ACC_DEVICE, "deviceptr")}
