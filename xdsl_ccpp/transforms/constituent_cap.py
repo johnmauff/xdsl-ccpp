@@ -85,7 +85,7 @@ def _errcode_errmsg_kwargs(
     ]
 
 
-def _collect_constituent_info(meta_data):
+def _collect_constituent_info(meta_data, scheme_names=None):
     """Extract constituent info from scheme metadata.
 
     Scans all SCHEME tables to find:
@@ -107,6 +107,13 @@ def _collect_constituent_info(meta_data):
         previously had no such check, so that suite would silently reference
         an undeclared Fortran symbol and fail to compile).
 
+    scheme_names: the schemes the suites call (cap_shared.sdf_scheme_names);
+    tables of other schemes are skipped. A .meta file may define routines no
+    suite calls: atmos_phys0_34_003 added number-concentration converters with
+    advected args to state_converters.meta, and scanning them registered five
+    unused constituents in the kessler cap (SE FKESSLER lost its water vapor,
+    2026-12-02). None (unit tests without a suite) scans every table.
+
     Returns (dynamic_array_names, fixed_advected, references_count).
     """
     dynamic_array_names: list = []
@@ -117,6 +124,8 @@ def _collect_constituent_info(meta_data):
 
     for _scheme_name, props in meta_data.items():
         if props.getAttr("type") != CCPPType.SCHEME:
+            continue
+        if scheme_names is not None and _scheme_name not in scheme_names:
             continue
         for table_name, arg_table in props.arg_tables.items():
             is_register = table_name.endswith("_register")
@@ -185,7 +194,7 @@ def _collect_constituent_info(meta_data):
     return dynamic_array_names, fixed_advected, references_count
 
 
-def host_bound_constituent_std_names(meta_data) -> frozenset:
+def host_bound_constituent_std_names(meta_data, scheme_names=None) -> frozenset:
     """Std names of the advected scheme args the host cap passes in.
 
     These are the fixed-advected constituents the cap registers itself
@@ -195,7 +204,7 @@ def host_bound_constituent_std_names(meta_data) -> frozenset:
     advected arg whose name was filtered out (a *_wrt_dry_air form produced
     by wet_to_dry_* schemes) stays suite-owned.
     """
-    _, fixed_advected, _ = _collect_constituent_info(meta_data)
+    _, fixed_advected, _ = _collect_constituent_info(meta_data, scheme_names)
     return frozenset(std_name for std_name, *_ in fixed_advected)
 
 

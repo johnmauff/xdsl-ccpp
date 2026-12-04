@@ -1196,7 +1196,7 @@ def _extract_subroutines(
     from xdsl_ccpp.transforms.fortran_preprocess import preprocess_fortran_source
     f90_source = preprocess_fortran_source(f90_source, filename, preproc_defs)
 
-    ParserFactory().create(std="f2003")
+    ParserFactory().create(std="f2008")
     reader = FortranStringReader(f90_source)
     tree = f03.Program(reader)
     # Same (possibly preprocessed) source the parser just consumed, so line
@@ -1311,7 +1311,7 @@ def extract_program_locals(
     from xdsl_ccpp.transforms.fortran_preprocess import preprocess_fortran_source
     f90_source = preprocess_fortran_source(f90_source, filename, preproc_defs)
 
-    ParserFactory().create(std="f2003")
+    ParserFactory().create(std="f2008")
     reader = FortranStringReader(f90_source)
     tree = f03.Program(reader)
 

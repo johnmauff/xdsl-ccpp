@@ -71,6 +71,14 @@ measured data, and will drift as items are reassessed.
 | `pumas-sedimentation-caller-scratch` | 1-2 days (per-queue scratch in micro_pumas_tend, three routine signatures, PUMAS CPU+GPU replays incl. implicit fall, cam5 GPU test) plus ESCOMP/PUMAS review; first a profile showing it matters | XS-S |
 | `pumas-refl-single-division-upstream` | <1 day plus PUMAS review (one-file PR, submodule bump) | XS |
 | `zm-convr-init-gathered-outputs` | <1 day plus review (6 lines, regression run) | XS |
+| `constituents-from-uncalled-tables` | ~1 day (restrict `_collect_constituent_info` to the suite's called schemes; unit test with a called and an uncalled table in one .meta; cap_oracle: only kessler/convection_permitting caps change; FKESSLER SE gnu/intel/nvhpc/GPU back to baseline) | XS |
+| `constituent-order-deterministic` | code done 2026-12-02 (uncommitted); left: standalone Fortran test run, cap_oracle, one rebaseline on gnu/intel/nvhpc + GPU (SE answers change once), then a ccpp-framework PR | XS |
+| `se-water-vapor-slot-one` | ~0.5 day (look up the water-vapor slot in the 3 diagnostics; turning on `cam_thermo_history` needs a debug run to check) | XS |
+| `tempo-nvfortran-pointer-init` | committed (atmos_phys 578c463, TEMPO branch `tempo-set-table-cfgs` d24640f); nvhpc QP_MPASCP builds and runs (xdsl194n, xdsl194gpu); left: gnu/intel answers unchanged, upstream PRs to NCAR/TEMPO and ESCOMP/atmospheric_physics (not sized) | XS |
+| `gpu-mpascp-campaign` | umbrella: c26n wrap-up <1 day; tier 1 2-3 days (~30 small schemes + replays + GPU regression); tier 2 = `tempo-gpu-pr40`; tier 3 (MMM packages, ~14k lines) not sized until a perf run picks it or cam5 | M |
+| `tempo-gpu-pr40` | after `tempo-nvfortran-pointer-init`: 2-4 days to move the TEMPO submodule to PR #40 (da72bb2, on tempo_v3.1.2), wire `arguments_on_device`/`stride` and the device-data routines into `mp_tempo.F90`, check nvhpc CPU vs gnu/intel and the old CPU path, then QP_MPASCP GPU vs the 24-rank nvhpc CPU baseline; more if the branch needs fixes for bit-for-bit | S |
+| `fparser2-std-f2008` | ~0.5-1 day (std="f2008" at the 3 `ParserFactory().create` sites; check walkers that match Fortran2003 node classes, e.g. `Error_Stop_Stmt`, 2008 allocate/do concurrent forms; pytest; cap_oracle diff on all suites must stay identical except the restored residency analysis) | XS |
+| `mpas-l58-decomposition-dependence` | 2-4 days to name the scheme (column dump of the 3 cells on rank 18/406 across the post-`sima_state_diagnostics` part of step 9, or a 24/512 rank pair with per-scheme state checks), then an ESCOMP/CAM-SIMA issue and a PE-layout (PEM-style) test proposal; the fix itself is upstream and not sized | S |
 | `unproduced-suite-variable-error` | ~0.5-1 day (find where an unproduced, unmatched variable is dropped; error + unit test; cap_oracle on all suites must stay identical) | XS |
 | `wv-sat-goffgratch-point-matches-vector` | code done; left: upstream PR (kit ready) and reverting 5 testmod tolerances after CAM regenerates its snapshots | XS |
 | `gpu-port-gw-orographic` | cam4 done (CHANGELOG.md L16284); cam7 sources left: 8-15 days (four schemes as column kernels on `gw_drag_prof_column`, their fixer/flux helpers per column, `pint` interfaces, gw_cam7 recapture + replays CPU+GPU, gw_cam7 GPU FPHYStest) | M |
@@ -81,7 +89,7 @@ measured data, and will drift as items are reassessed.
 | `gpu-run-local-suite-owned-alloc` | not worth it for speed alone (perf20 ~6 ms/day of enter/exit events + host allocation; perf23 could not see the 2026-11-21 attempt); a correct version must handle zero extents (free and delete at extent 0, or never enter a zero-size array), ~1 day plus a test with an all-night rank; reverted attempt CHANGELOG.md L16799 | S |
 | `aerosol-objects-as-scheme-arguments` | decision first (upstream: atmospheric_physics + CAM-SIMA aerosol owners); then ~3-5 days: BAM aerosol data as plain array arguments of `ndrop_bam_ccpp` / `nucleate_ice_ccpp` via an interstitial, recapture, replays; prerequisite for their replays and GPU ports | S |
 | `gpu-history-accumulate` | stages 1-2 done and verified (CHANGELOG.md L16939), RRTMGP diagnostics done (L16997); left: commits, full `aux_sima_gpu`, upstream PRs | XS |
-| `device-capable-host-routines` | 1-2 days (host-supplied list of device-capable routines as a neutral input; classify dummies passed unmodified only to them as `device_capable`; unit tests; cap_oracle on every diagnostics scheme) | XS |
+| `device-capable-host-routines` | 1-2 days (host-supplied list of device-capable routines as a neutral input; classify dummies passed unmodified only to them as `device_capable`; unit tests; cap_oracle on every diagnostics scheme; also silences the "memory_space = device ... never uses it on the device" warnings on hand-marked pass-through arguments, e.g. 22 for `sima_state_diagnostics_run`) | XS |
 | `gpu-dycore-boundary-residency` | deferred until the dycore runs on the GPU; then ~4-6 days (dycore state, derived state, constituents whole-run resident, boundary syncs gone; tracer-data interpolation on the device) | M |
 | `rrtmgp-sw-lw-object-lifetimes` | 1-2 days (new `rrtmgp_sw_post` after the SW subcycle, LW allocation moved from `rrtmgp_inputs` to a new `rrtmgp_lw_inputs` before `rrtmgp_lw_cloud_optics`; every suite with RRTMGP plus the Python composite package; GPU+CPU regressions); after perf27 shows where the GPU memory peak is | XS-S |
 | `radiation-column-blocking` | design first (~1-2 days: interface loop vs generated package-level column loop); then ~1 week either way plus GPU/CPU regressions; pair with async queues before testing fewer ranks per GPU | S-M |
@@ -220,6 +228,13 @@ separately), CHANGELOG.md L5850.
 
 | ID | Item | Notes | Archive |
 |---|---|---|---|
+| `constituents-from-uncalled-tables` | xdsl_ccpp registers advected constituents from every argument table of a scheme .meta file, including routines the suite never calls; after atmos_phys0_34_003 (number-concentration converters added to `state_converters.meta`) the kessler cap registers 5 unused constituents (`nc`, `ni`, `nr`, `ns`, `ng`) and SE FKESSLER loses its water vapor (Q ~1e-12 at step 1; xdsl175g vs 20261202-6d11ccc-gnu) | Found 2026-12-02 (ESCOMP merge sima0_25_004, CAM-SIMA 45ecf41). Cause: `constituent_cap.py` `_collect_constituent_info` (L88) loops over all `props.arg_tables` without the suite filter `host_var_match_pass` already applies. Fix: only tables of schemes in the SDF; unit test; cap_oracle on all suites (only caps of suites using state_converters may change); rerun `tests=outfrq_se_cslam,outfrq_se_cslam_multitape` on all compilers against the 6d11ccc tags. Related, for MPASCP later: the dry/moist filter (L160-185) only knows `_wrt_dry_air`/`_wrt_moist_air_and_condensed_water`, not the new `_in_dry_air`/`_in_moist_air_and_condensed_water` names. Not yet explained: why the extra uninitialized constituents zero Q on SE but not MPAS. With the fix (xdsl176g) cam4 SE F1850_C4/F2000_C4 debug differ from the 6d11ccc baseline by roundoff only: the 3 dropped tracers (graupel, rain, snow) are zero, but the water-species order changed, see `constituent-order-deterministic`. | -- |
+| `constituent-order-deterministic` | The order of advected constituents, and with it the order of the thermodynamic water species, is the bucket order of the CCPP constituent hash table; adding or removing any constituent (an aerosol, a volcanic tracer) can reorder the water species and change SE answers by roundoff | Found 2026-12-02 (xdsl176g). `ccp_model_const_table_lock` (`ccpp_framework/src/ccpp_constituent_prop_mod.F90:1343`) numbers constituents by walking the hash table, whose size `ccp_model_const_initialize` derives from the total constituent count. `air_composition_init` builds `thermodynamic_active_species_idx` in constituent order, and SE sums cp, R and the moist pressure thickness over the species in that order (CSLAM GLL slot m = species m). Evidence: with the 3 zero tracers removed, the order of ice/vapor/liquid changed for F1850_C4/F2000_C4 (FAIL baseline) and not for FHIST_C4/QPC4 (PASS); step 0 differs at 1e-16 to 1e-15 (Q, CLDLIQ), T reaches 9e-5 normalized RMS by step 9. The old baselines already had different orders per compset. MPAS reorders its scalars itself (`dyn_mpas_define_scalar`: water vapor first, water species contiguous). Verified 2026-12-02: forcing only the `air_composition` species order (xdsl177g) was not enough, since physics schemes (`geopotential_temp`, `dme_adjust`) sum the water species in constituent-index order; forcing the pre-merge constituent order in `ccp_model_const_table_lock` (xdsl178g, temporary patch, reverted) made F1850_C4/F2000_C4/FHIST_C4 bit-for-bit with 20261202-6d11ccc-gnu and failed only QPC4, whose old order differed, as predicted. Fix (user's choice, 2026-12-02): `ccp_model_const_table_lock` in `xdsl_ccpp/framework_src/ccpp_constituent_prop_mod.F90` numbers constituents in the order they were added (`new_field`, recorded in `added_names`), advected first, instead of hash-bucket order. The generated cap adds the host's water vapor (if no scheme registers it), then the schemes' dynamic constituents, then the suite's static ones (cam4: vapor, liquid, ice), so water vapor comes first for cam4 as in CAM. Test: `tests/fortran/test_ccpp_constituent_order.F90` (standalone, compile line in its header). Left: run it, cap_oracle (caps unchanged; only the framework source), rebaseline gnu/intel/nvhpc + GPU, upstream ccpp-framework PR so capgen builds number the same way. | -- |
+| `mpas-l58-decomposition-dependence` | On 58 levels (the MPAS aquaplanet default since sima0_25_004 / CAM-SIMA #567: `pver=58`, `QPC7_mpasa120_L58_cami_c250527.nc` as coordinates), MPAS120 QPC5 answers depend on the MPI decomposition: 24 and 512 ranks differ in the coupler export, so the GPU test (24 ranks) failed against its CPU baseline (512 ranks) | Found 2026-12-02 (xdsl180gpu-xdsl184gpu). Not a GPU bug: GPU and CPU on the same 24 ranks are bit-for-bit (xdsl181gpu/182n/183gpu); CPU 24 vs CPU 512 shows the identical difference. Signature: cam `h1i` bit-for-bit at every step; `cpl.hi` at step 9 differs in 7 export fields (Faxa_rainl/snowl ~1e-9, Sa_tbot/ptem/dens/z/shum 1e-13..1e-11 normalized RMS) in 3 neighbouring cells (10315, 10316, 25835: ~1N, 201-202.5E, at sunset; optimized build: 1 cell, 2638 at 0.2N 205.3E), all on rank 18 (24 ranks) / 406 (512 ranks). So the difference arises after `sima_state_diagnostics` (radiation and the post-radiation schemes before `set_surface_coupling_vars`) or in silent precipitation from PUMAS; suspect a loop bound or gather over a rank's columns (ZM, macrophysics, shortwave daylit gather) that the higher model top exposes. The merge added no reductions and moved no dycore pin. On 32 levels the 24/512 comparison is bit-for-bit (pre-merge xdsl174gpu; xdsl184gpu debug). Workaround: `cam/outfrq_analy_ic_cam5` pinned to `pver = 32`; 58-level coverage kept by `cam/outfrq_analy_ic_cam5_l58` (+`_gpu`), whose nvhpc CPU test runs on the GPU tests' 24-rank layout via include-only `cam/nvhpc_gpu_pe_layout` (also needed for MPASCP/CAM7 GPU tests). Also check `perf_analy_ic_cam5_derecho` (relies on the old 32-level default). Upstream: no CAM-SIMA issue or PR mentions it (searched 2026-12-02); CAM-SIMA has no PE-layout test. | -- |
+| `tempo-nvfortran-pointer-init` | QP_MPASCP (convection_permitting) does not compile with nvhpc: atmos_phys's replacement `schemes/tempo/module_mp_tempo_cfgs.F90` (atmos_phys0_34_003) initializes derived-type pointer components to module targets (`character(table_name_len), pointer :: ccn_table_name => ccn_table_name_target`, 4 components), a Fortran 2008 feature nvfortran rejects | Found 2026-12-03 (xdsl188n, both nvhpc builds): `NVFORTRAN-S-0134-Illegal attribute - duplicate pointer` / `S-0034-Syntax error` at module_mp_tempo_cfgs.F90:46-52. Generation was fine; not an xdsl-ccpp issue. gnu and intel accept it (upstream lists QP_MPASCP for gnu/intel only, so nvhpc was never built). Why the construct: TEMPO keeps its `ty_tempo_table_cfgs` instances private (`module_mp_tempo_driver`, `module_mp_tempo_tables`), so atmos_phys swaps in its own cfgs module whose pointers see the namelist table paths set by `set_tempo_table_names`. TEMPO's own cfgs module (v3.1.2 and the GPU PR #40) uses plain `character(len=100)` defaults and compiles with nvfortran. Fix: a small public TEMPO setter (e.g. `tempo_set_table_names`, or an optional table-cfgs argument to `tempo_init`) and plain character components in atmos_phys's copy; needed with any TEMPO version, including PR #40. Rejected: nvhpc-only `#ifdef` fallback to default names (silently ignores namelist paths); copying TEMPO's driver into atmos_phys. **Code done 2026-12-03, committed (atmos_phys 578c463; TEMPO d24640f on branch `tempo-set-table-cfgs`); nvhpc QP_MPASCP builds and runs (xdsl194n, xdsl194gpu, 2026-12-04):** TEMPO submodule (detached at tempo_v3.1.2 2856696) `src/module_mp_tempo_driver.F90` gains public `tempo_set_table_cfgs(table_cfgs)` (copies into the driver's private instance; `module_mp_tempo_tables` is only used by the offline table builder and is not in `mp_tempo.meta`'s dependencies, so left alone); atmos_phys `schemes/tempo/module_mp_tempo_cfgs.F90` has plain `character(100)` components with TEMPO's default names and `set_tempo_table_names` fills an `intent(out) table_cfgs`; `mp_tempo.F90` passes it to `tempo_set_table_cfgs` before `tempo_init`. Same table names reach `tempo_init` as before, so gnu/intel answers should not change. Next: nvhpc QP_MPASCP generate run, gnu/intel compare; upstream PRs (NCAR/TEMPO setter, then atmospheric_physics). Blocks nvhpc CPU and any GPU work on convection_permitting; nvhpc QP_MPASCP testlist entries and the 24-rank layout are in place. | -- |
+| `tempo-gpu-pr40` | A GPU (OpenACC) TEMPO exists but is not in any TEMPO tag: NCAR/TEMPO PR #40 (https://github.com/NCAR/TEMPO/pull/40; `Pranay-Reddy-Kommera/TEMPO` branch `pkommera/OpenACC`, da72bb2, NVIDIA) sits directly on tempo_v3.1.2, our pin; PR #57 (draft, `AndersJensen-NOAA/TEMPO` `tempo_gpu`, edaf405) is the same port rebased on ~v3.2.4 | Found 2026-12-03. ~650 `!$acc` lines (main 341, driver 238, aerosols/diags/params/utils/ml the rest), OpenACC only; hybrid-stride tiles (`stride=1` = per-column CPU form), new optional `tempo_run` args `arguments_on_device`, `stride`; device-data helpers (`tempo_run_enter_data`/`exit_data`, `sync_host_fields`/`sync_host_diags`); NVTX ranges (`-DTEMPO_NVTX_RANGES`, `-lnvhpcwrapnvtx`). UIFCW 2026 talk: ~24x H100 vs Sapphire Rapids in the standalone harness. Built with nvfortran but no nvfortran/`-acc` flags committed; no bit-for-bit validation recorded; both PRs unreviewed since 2026-09-28 and behind TEMPO v3.3.0 work (PRs #59-#76). No tagged TEMPO (v3.2.5, v3.3.0-rc.1) has directives; ESCOMP atmospheric_physics main still pins tempo_v3.1.2. API vs v3.1.2: `tempo_init` `tempo_cfgs` intent(inout)->out; `tempo_run` drops `land_input` (CAM-SIMA does not pass it), adds the two optional args; table names still from `ty_tempo_table_cfgs`. Does not touch the cfgs module, so `tempo-nvfortran-pointer-init` comes first. The user fetches the PR ref (no remote git here). Downloaded copies: session scratchpad tempo_gpu/pr40, pr57. | -- |
+| `fparser2-std-f2008` | xdsl_ccpp parses Fortran with fparser2's Fortran 2003 grammar, so any source using a Fortran 2008 statement drops out of the device-residency analysis through callees | Found 2026-12-03 generating the convection_permitting suite (QP_MPASCP): "fparser2 failed to parse dependency .../tempo/tempo/src/module_mp_tempo_driver.F90 for device residency through callees: at line 678" -- `error stop 'program aborted'` (also line 698), valid F2008. Checked on the xdsl_ccpp-preprocessed TEMPO driver: std=f2003 fails at 678, std=f2008 parses. Sites: `transforms/module_dependency_resolver.py:496` (the residency scan), `transforms/fparser2_to_meta.py:1199` and `:1314`. Fix in the generator, not TEMPO (`stop` would turn a missing/corrupt table into a normal exit; TEMPO is its own submodule). Deferred so the generator does not change under the xdsl187 baseline builds. | -- |
+| `se-water-vapor-slot-one` | Three SE diagnostics assume water vapor is tracer 1, as in CAM; in CAM-SIMA it is wherever the constituent order puts it | Found 2026-12-02. `src/dynamics/se/dycore/prim_advance_mod.F90`: `ixwv = 1` under CSLAM (L1555) and `qdp(:,:,:,1,...)` as vapor (L1635), both energy-budget history inside `#ifdef cam_thermo_history`; there `get_hydrostatic_energy(..., dycore_idx=.true.)` also falls back to `wv_idx`, a physics index. `src/dynamics/se/advect_tend.F90:249`: IOP output `Qdp(...,1,...)` as Q (single-column runs only). Inactive in the regression tests, no answer impact. Fix: look the vapor slot up (`thermodynamic_active_species_idx_dycore` / `wv_idx` mapped to dycore space), or make vapor first via `constituent-order-deterministic`. | -- |
 | `unproduced-suite-variable-error` | A scheme argument with no host match and no intent(out) producer in the suite should stop generation with an error; xdsl_ccpp silently generated a cap that passes undeclared variables | Found 2026-11-29: with the 10 RTE-object arguments of rrtmgp_inputs, rrtmgp_sw_mcica_subcol_gen, rrtmgp_lw_cloud_optics and rrtmgp_pre (`gas_concs_sw`, `atm_optics_lw`, `cloud_sw`, `available_gases`, ...) switched to intent(inout) everywhere (an experiment, reverted), cam4_cap.F90 lost their declarations but still passed them to the schemes (cap_oracle on a cam4 GPU case); generation reported nothing, the Fortran compile would have failed. capgen stops with 'no producer'. Wanted: a CcppInputError naming the variable, its standard name and the first scheme using it (the existing host-match / suite-variable classification, not a new pass); unit test with a two-scheme suite where the first use is inout. | -- |
 | `suite-state-full-match` | Full capgen-v1 `ccpp_suite_state` match (integer-enum allocatable array + dedicated alloc/dealloc subroutines) | L; was deferred until after task #28 — task #28's Stages 1-4 are now done (archive L6148), so this is unblocked | L6148 |
 | `derecho-false-run-pass` | CIME reports `RUN PASS` for CAM runs that aborted; past regression counts were overstated | XS (tooling done; fixed upstream in cime6.6.2; CAM-SIMA #575 to update the pin); found 2026-10-21 (see below) | -- |
@@ -1678,6 +1693,28 @@ change, why):
   `test_gravity_wave_drag_convection_deep` compared them. Physics
   answer-neutral (not read); the host's bottom-interface value is now 0.
   One extra pass over one (ncol, pverp) array per call.
+- atmospheric_physics `schemes/rrtmgp/rrtmgp_inputs.F90`,
+  `rrtmgp_lw_cloud_optics.F90`, `rrtmgp_sw_cloud_optics.F90` (+ `.meta`,
+  2026-12-03, "group A"): 19 outputs the run phase leaves unchanged on
+  timesteps without radiation (`emis_sfc`, `cldfprime`, `t_sfc`; the four
+  LW `*_lw_abs`; the six SW `*_tau*` and six `*_icld_vistau`/
+  `tot_cld_vistau`) go from intent(out) to inout, with new init phases
+  that zero them. As intent(out) they were undefined on those steps, so
+  the replays compared undefined memory. Answer-neutral (they keep the
+  last radiation step's values, as before in practice); one zero fill at
+  init. Not done for the per-call `nday`-sized arrays (`t_day`,
+  `pmid_day`, `pint_day`, `coszrs_day`, `alb_dir`, `alb_dif`, `sfac`,
+  `toa_src_sw`; cap-local, reallocated each call) or for `t_rad`,
+  `pmid_rad`, `pint_rad`, `lw_Ds` (user's choice): their replays still
+  fail on non-radiation steps (c26n, CPU and GPU alike).
+- atmospheric_physics `schemes/mmm/mmm_physics_compat.F90` (+ `.meta`,
+  2026-12-03, "MMM option A"): `mmm_physics_accumulate_tendencies`
+  updates `nwfa`, `nifa`, `nbca` and `volg` through `constituents` by
+  index (looked up in a new init phase, as for O3) instead of as separate
+  arguments. The host passed them as slices of `constituents`, so the
+  separate arguments aliased `constituents` while both were updated, and
+  the replay (which passes separate arrays) disagreed with the capture.
+  Answer-neutral; four index lookups at init.
 
 **ID: `scheme-io-capture-group-replay`. Replay a whole generated group
 subroutine.** Added 2026-10-28. Per-scheme replay checks one scheme's
@@ -2388,6 +2425,48 @@ Supporting items (not tracked elsewhere):
   CPU and GPU; like `eddy-diffusivity-adjustment-gpu-coverage`, the run
   then differs from its snapshot (`ncdata_check_err = .false.`). Both
   could share one capture.
+- `gpu-mpascp-campaign` — **Next sustained GPU campaign (planned
+  2026-12-04): convection_permitting (QP_MPASCP) on the GPU, ahead of the
+  rest of cam5.** Status at planning: 45/86 convection_permitting physics
+  schemes ✅ (`GPU_SCHEME_STATUS.md`, 2026-12-03); cam5 96/110. The nvhpc
+  CPU baselines in `20261202-2b1cb4f-nvhpc` use the accel/ RRTMGP kernels
+  (xdsl194n) and the GPU matches them bit-for-bit (xdsl194gpu); capture
+  c26n (accel kernels) is the replay data. Why MPASCP first: tier 1 brings
+  ~30 schemes onto the GPU in a few days (each CPU-only scheme between
+  GPU schemes forces transfers); TEMPO is already ported upstream (PR #40);
+  cam5's remainder is heavy (`park_macrophysics` + detrain/save_*,
+  `uw_convect_shallow`, `bretherton_park_diff`,
+  `vertical_diffusion_pressure_coordinates`, `ndrop_bam_ccpp`,
+  `nucleate_ice_ccpp`, `compute_cloud_fraction_two_moment`; easy only
+  `beljaars_add_wind_damping_rate`, `pumas_downstream_exports`, maybe
+  `prescribe_lower_boundary_conditions`) and fits a later campaign with cam7.
+  Order:
+  1. Wrap up c26n (replays done 2026-12-04: CPU and GPU fail the same
+     expected set, plus GPU-only `lw_Ds` noise on call 5), commits (outfrq_analy_ic_mpascp
+     `RRTMGP_KERNELS=accel` testmod, RRTMGP group A, MMM option A, BACKLOG).
+  2. Tier 1, small loops, no external package (~2-3 days, 45 -> ~75/86):
+     `utilities/state_converters.F90` -- `dry_to_wet_`/`wet_to_dry_`
+     `cloud_ice`, `snow`, `graupel` and all `*_number_concentration`
+     variants (ice, liquid, rain, snow, graupel), `temp_to_virtual_temp`,
+     `calc_air_ideal_gas_density`, `calc_atmosphere_layer_thickness`
+     (siblings `dry_to_wet_rain`/`_cloud_liquid_water`/`_water_vapor`,
+     `calc_dry_air_ideal_gas_density` are the pattern);
+     `mmm/mmm_physics_compat.F90` -- `compute_hydrostatic_upward_air_velocity`
+     (+ `_at_interface`), `geopotential_height_wrt_sfc_to_msl`
+     (+ `_at_interface`), `lw_`/`sw_heating_rate_to_air_potential_temperature_tendency`,
+     `mmm_physics_compat`, `mmm_physics_accumulate_tendencies`,
+     `mmm_physics_to_coupler`, `mmm_physics_persist_states`,
+     `compute_characteristic_grid_length_scale`;
+     `mmm/cldfra_xu_randall.F90`. CPU+GPU replays (c26n), then
+     `nvhpc gpu tests=outfrq_analy_ic_mpascp compare=20261202-2b1cb4f-nvhpc`.
+  3. Tier 2 (`tempo-nvfortran-pointer-init` already committed): `tempo-gpu-pr40`
+     (2-4 days; no bit-for-bit validation recorded upstream).
+  4. Tier 3 decision after a QP_MPASCP GPU perf run: the MMM packages
+     (`schemes/mmm/mmm_physics`, no OpenACC today: `bl_mynn` +
+     `bl_mynn_subroutines` 7.8k lines, `cu_ntiedtke` 3.6k, `sf_mynn` 2.2k,
+     `bl_gwdo` 650, plus their `_compat`/`_compat_pre` wrappers; check
+     first whether MPAS-A or UFS has GPU MYNN/Tiedtke) vs cam5's heavy
+     schemes. `aerosol_optics` (shared with cam7) also left.
 - `pumas-module-props-device` — **ESCOMP/PUMAS: make `mg_*_props`
   device-resident once.** Add the six `MGHydrometeorProps` module
   variables to the existing `!$acc declare create(...)`
@@ -3241,6 +3320,16 @@ Supporting items (not tracked elsewhere):
   pass-through schemes automatically and would replace the hand marks. Check: unit
   tests for the classifier, cap_oracle diff on every diagnostics scheme (same
   result as the hand marks).
+  Example of the noise the hand marks cause (2026-12-03, QP_MPASCP generation):
+  `validate_source.py` warns 22 times "sima_state_diagnostics_run: '<arg>' has
+  memory_space = device in .meta, but the entry point's OpenACC never uses it on
+  the device" (dse, inv_exner, lnpint, ...). `sima_state_diagnostics.meta` marks
+  23 arguments device (e887261); only const_array/pdel appear in its `!$acc`
+  (TMQ loop), the rest go straight to `history_out_field`. The marks are correct
+  and the warnings expected -- not a merge regression (atmos_phys0_34_003 left the
+  port and the .meta unchanged). With `history_out_field` listed as device-capable
+  these arguments count as used on the device and the warnings go away; the other
+  hand-marked diagnostics schemes produce the same warnings.
 - **ID: `gpu-port-vertical-diffusion-simple`. Resolved (2026-11-18)** -- CHANGELOG.md L16047.
 - **ID: `gpu-port-vertical-diffusion-solver`. Resolved (2026-11-18)** -- CHANGELOG.md L16096.
 - **ID: `gpu-port-rk-stratiform`. Resolved (2026-11-18)** -- CHANGELOG.md L16159.

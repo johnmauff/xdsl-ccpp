@@ -10,7 +10,11 @@ from xdsl.utils.hints import isa
 
 from xdsl_ccpp.dialects import ccpp
 from xdsl_ccpp.dialects.ccpp import TableTypeKind
-from xdsl_ccpp.transforms.util.cap_shared import _CONSTITUENT_DDT_NAME, iter_arg_tables
+from xdsl_ccpp.transforms.util.cap_shared import (
+    _CONSTITUENT_DDT_NAME,
+    iter_arg_tables,
+    sdf_scheme_names,
+)
 from xdsl_ccpp.transforms.util.ir_utils import find_ccpp_module
 from xdsl_ccpp.util.ccpp_conventions import (
     CCPP_DIMENSIONLESS_UNITS,
@@ -306,36 +310,10 @@ class HostVariableMatchPass(ModulePass):
         return errors, warnings
 
     def _collect_sdf_scheme_names(self, ccpp_mod) -> set:
-        """Return the set of scheme names referenced in any SuiteOp in ccpp_mod.
-
-        Handles nested SubcycleOp children within GroupOp bodies.  Only schemes
-        actually listed in the SDF are included; schemes whose meta files are
-        loaded but that are not used in any suite are excluded.  This set is
+        """The schemes actually listed in the SDFs (cap_shared.sdf_scheme_names),
         passed to iter_arg_tables as table_name_in so that _match_and_validate
-        only validates args for schemes that are actually in the SDF.
-        """
-        scheme_names: set = set()
-
-        def _collect_from_block(ops):
-            for op in ops:
-                if isa(op, ccpp.SchemeOp):
-                    scheme_names.add(op.scheme_name.data)
-                elif isa(op, ccpp.GroupOp):
-                    _collect_from_block(op.body.ops)
-                elif hasattr(op, "body"):
-                    _collect_from_block(op.body.ops)
-
-        for op in ccpp_mod.body.ops:
-            if isa(op, ccpp.SuiteOp):
-                _collect_from_block(op.body.ops)
-                # Also include lifecycle hook schemes (init_scheme / final_scheme
-                # attributes on the SuiteOp itself, not nested SchemeOps).
-                if op.init_scheme is not None:
-                    scheme_names.add(op.init_scheme.data)
-                if op.final_scheme is not None:
-                    scheme_names.add(op.final_scheme.data)
-
-        return scheme_names
+        only validates args for schemes that are in a suite."""
+        return sdf_scheme_names(ccpp_mod)
 
     def _collect_scheme_names_by_suite(self, ccpp_mod) -> dict:
         """Like _collect_sdf_scheme_names, but keyed per-suite instead of

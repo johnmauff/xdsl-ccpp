@@ -210,6 +210,34 @@ def _scf_if(condition_op, body_ops: list, else_ops: "list | None" = None) -> lis
     )]
 
 
+def sdf_scheme_names(ccpp_mod) -> set:
+    """Names of the schemes the suites in ccpp_mod actually call.
+
+    Every SchemeOp in every SuiteOp (through GroupOp/SubcycleOp bodies),
+    plus each SuiteOp's init/final lifecycle schemes. A .meta file can hold
+    tables for routines no suite calls (e.g. state_converters.meta); passes
+    that derive suite-wide facts from scheme metadata (constituents,
+    host-variable matching) must look only at the tables named here.
+    """
+    names: set = set()
+
+    def _from_block(ops):
+        for op in ops:
+            if isa(op, ccpp.SchemeOp):
+                names.add(op.scheme_name.data)
+            elif hasattr(op, "body"):
+                _from_block(op.body.ops)
+
+    for op in ccpp_mod.body.ops:
+        if isa(op, ccpp.SuiteOp):
+            _from_block(op.body.ops)
+            if op.init_scheme is not None:
+                names.add(op.init_scheme.data)
+            if op.final_scheme is not None:
+                names.add(op.final_scheme.data)
+    return names
+
+
 def iter_arg_tables(ccpp_mod, table_type=None, table_name_in=None):
     """Yield (table_prop_op, arg_table_op) pairs from ccpp_mod's own
     TablePropertiesOp -> ArgumentTableOp 2-level IR walk.

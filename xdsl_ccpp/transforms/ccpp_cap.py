@@ -64,6 +64,7 @@ from xdsl_ccpp.transforms.util.cap_shared import (
     host_instance_pair,
     iter_arg_tables,
     resolve_capscratch_cap_var_name,
+    sdf_scheme_names,
 )
 from xdsl_ccpp.transforms.util.ccpp_descriptors import (
     BuildMetaDataDescriptions,
@@ -1395,7 +1396,10 @@ class CCPPCAP(ModulePass):
         # write_init_files.py's generated physics_inputs.F90) uses
         # <host>_constituents_array / <host>_model_const_properties for every
         # suite.
-        dyn_names, fixed_adv, references_count = _collect_constituent_info(meta_data)
+        dyn_names, fixed_adv, references_count = _collect_constituent_info(
+            meta_data,
+            (sdf_scheme_names(ccpp_mod) or None) if ccpp_mod is not None else None,
+        )
         needs_const_tend = (
             "ccpp_constituent_tendencies" in cap_var_map
             or any(sv[3] is not None for sv in scratch_var_list)
